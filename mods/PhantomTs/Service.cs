@@ -44,9 +44,22 @@ public static class Service
 
     async public static Task ProxyApiCreateHttpRequest(EventProxyApiCreateHttpRequest e)
     {
+        if (ModInit.conf.debug)
+        {
+            Console.WriteLine(
+                $"Phantom proxy hook: plugin={e.plugin ?? "<null>"}, " +
+                $"userdata={e.decryptLink?.userdata?.GetType().Name ?? "<null>"}");
+        }
+
         if (e.plugin != null && e.plugin.Equals("phantom", StringComparison.OrdinalIgnoreCase))
         {
             var watch = e.decryptLink?.userdata as StreamData;
+            if (ModInit.conf.debug)
+            {
+                Console.WriteLine(
+                    $"Phantom proxy session: watch={watch != null}, " +
+                    $"edge_hash={!string.IsNullOrEmpty(watch?.edge_hash)}");
+            }
             if (string.IsNullOrEmpty(watch?.edge_hash))
             {
                 if (ModInit.conf.debug)
