@@ -36,7 +36,7 @@ public class TsSession
 /// <summary>
 /// Пересборка HLS на fMP4 (EXT-X-MAP + .m4s) в HLS на MPEG-TS без перекодирования.
 /// Каждый сегмент переупаковывается отдельно: init.mp4 + segment.m4s -> ffmpeg -c copy -> .ts.
-/// Таймстемпы сохраняются (-copyts), поэтому сегменты стыкуются, перемотка работает.
+/// Таймстемпы сохраняются (-copyts), поэтому сегменты стыкуются, а перемотка работает.
 /// </summary>
 public static class TsRemux
 {
@@ -261,7 +261,7 @@ public static class TsRemux
 
     async static Task<string> GetText(string url, List<HeadersModel> headers, WebProxy proxy)
     {
-        var (data, response) = await Http.BaseDownload(
+        var (data, _) = await Http.BaseDownload(
             url,
             headers: headers,
             proxy: proxy,
@@ -271,11 +271,7 @@ public static class TsRemux
         ).ConfigureAwait(false);
 
         if (data == null)
-        {
-            string status = response == null ? "no-response" : $"{(int)response.StatusCode} {response.ReasonPhrase}";
-            Report($"Phantom remux download failed: stage=playlist status={status}");
             return null;
-        }
 
         return Encoding.UTF8.GetString(data);
     }
@@ -292,7 +288,7 @@ public static class TsRemux
         {
             if (s.init == null)
             {
-                var (data, response) = await Http.BaseDownload(
+                var (data, _) = await Http.BaseDownload(
                     s.initUrl,
                     headers: Service.CdnHeaders(s.watch),
                     proxy: s.proxy,
@@ -300,12 +296,6 @@ public static class TsRemux
                     timeoutSeconds: 30,
                     MaxResponseContentBufferSize: 10_000_000
                 ).ConfigureAwait(false);
-
-                if (data == null)
-                {
-                    string status = response == null ? "no-response" : $"{(int)response.StatusCode} {response.ReasonPhrase}";
-                    Report($"Phantom remux download failed: stage=init status={status}");
-                }
 
                 s.init = data;
             }
@@ -324,7 +314,7 @@ public static class TsRemux
         if (init == null)
             return null;
 
-        var (seg, response) = await Http.BaseDownload(
+        var (seg, _) = await Http.BaseDownload(
             s.segments[index],
             headers: Service.CdnHeaders(s.watch),
             proxy: s.proxy,
@@ -334,11 +324,7 @@ public static class TsRemux
         ).ConfigureAwait(false);
 
         if (seg == null)
-        {
-            string status = response == null ? "no-response" : $"{(int)response.StatusCode} {response.ReasonPhrase}";
-            Report($"Phantom remux download failed: stage=segment index={index} status={status}");
             return null;
-        }
 
         await jobs.WaitAsync(ct).ConfigureAwait(false);
         try
