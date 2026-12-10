@@ -787,12 +787,18 @@ public class PhantomController : BaseOnlineController<ModuleConf>
                             bool hasBearer = authorization?.StartsWith(
                                 "Bearer ", StringComparison.OrdinalIgnoreCase) == true;
 
+                            watch.requestAuthorization = hasBearer ? authorization : null;
+
                             if (init.debug)
                                 Console.WriteLine(
                                     $"Phantom master.m3u8: Authorizations={hasAuthorization}, Bearer={hasBearer}");
 
                             if (init.debug)
-                                Console.WriteLine(JsonConvert.SerializeObject(watch, Formatting.Indented));
+                                Console.WriteLine(
+                                    $"Phantom session data: edge_hash={!string.IsNullOrEmpty(watch.edge_hash)}, " +
+                                    $"Origin={!string.IsNullOrEmpty(watch.requestOrigin)}, " +
+                                    $"Referer={!string.IsNullOrEmpty(watch.requestReferer)}, " +
+                                    $"Authorization={!string.IsNullOrEmpty(watch.requestAuthorization)}");
 
                             browser.SetPageResult(route.Request.Url);
                         }
