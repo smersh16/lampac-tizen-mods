@@ -782,6 +782,15 @@ public class PhantomController : BaseOnlineController<ModuleConf>
                             watch.requestOrigin = route.Request.Headers["origin"];
                             watch.edge_hash = route.Request.Headers["accepts-controls"];
 
+                            bool hasAuthorization = route.Request.Headers.TryGetValue(
+                                "authorizations", out var authorization);
+                            bool hasBearer = authorization?.StartsWith(
+                                "Bearer ", StringComparison.OrdinalIgnoreCase) == true;
+
+                            if (init.debug)
+                                Console.WriteLine(
+                                    $"Phantom master.m3u8: Authorizations={hasAuthorization}, Bearer={hasBearer}");
+
                             if (init.debug)
                                 Console.WriteLine(JsonConvert.SerializeObject(watch, Formatting.Indented));
 
