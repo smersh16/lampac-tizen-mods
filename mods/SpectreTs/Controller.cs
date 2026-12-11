@@ -1194,16 +1194,34 @@ public class SpectreController : BaseOnlineController<ModuleConf>
 
                                     try
                                     {
-                                        string[] fetchResults = await page.EvaluateAsync<string[]>(
-                                            "async (urls) => { const out = []; for (const url of urls) { try { const r = await fetch(url, { method: 'GET', cache: 'no-store' }); let body = ''; try { body = await r.text(); } catch (_) {} out.push('status=' + r.status + ' contentType=' + (r.headers.get('content-type') || 'unknown') + ' chars=' + body.length + ' m3u8=' + body.trimStart().startsWith('#EXTM3U')); } catch (e) { out.push('fetch-error=' + String(e).slice(0, 120)); } } return out; }",
-                                            browserAlternatives).ConfigureAwait(false);
+                                        IFrame playerFrame = null;
+                                        if (requestHeaders.TryGetValue("origin", out string playerOrigin)
+                                            && Uri.TryCreate(playerOrigin, UriKind.Absolute, out Uri playerOriginUri))
+                                        {
+                                            playerFrame = page.Frames.FirstOrDefault(frame =>
+                                                Uri.TryCreate(frame.Url, UriKind.Absolute, out Uri frameUri)
+                                                && string.Equals(frameUri.Host, playerOriginUri.Host, StringComparison.OrdinalIgnoreCase));
+                                        }
 
-                                        for (int i = 0; i < fetchResults.Length; i++)
-                                            Console.WriteLine($"SpectreTs: same-page browser fetch index={i + 1} host={SafeDiagnosticHost(browserAlternatives[i])} result=[{fetchResults[i]}]");
+                                        if (playerFrame == null)
+                                        {
+                                            Console.WriteLine($"SpectreTs: same-origin player frame not found expectedOrigin={SafeDiagnosticHeaderHost(playerOrigin ?? "")} availableFrameHosts=[{string.Join(", ", page.Frames.Select(frame => SafeDiagnosticHost(frame.Url)))}]");
+                                        }
+                                        else
+                                        {
+                                            Console.WriteLine($"SpectreTs: same-origin player frame selected host={SafeDiagnosticHost(playerFrame.Url)}");
+
+                                            string[] fetchResults = await playerFrame.EvaluateAsync<string[]>(
+                                                "async (urls) => { const out = []; for (const url of urls) { try { const r = await fetch(url, { method: 'GET', cache: 'no-store' }); let body = ''; try { body = await r.text(); } catch (_) {} out.push('status=' + r.status + ' contentType=' + (r.headers.get('content-type') || 'unknown') + ' chars=' + body.length + ' m3u8=' + body.trimStart().startsWith('#EXTM3U')); } catch (e) { out.push('fetch-error=' + String(e).slice(0, 120)); } } return out; }",
+                                                browserAlternatives).ConfigureAwait(false);
+
+                                            for (int i = 0; i < fetchResults.Length; i++)
+                                                Console.WriteLine($"SpectreTs: same-origin browser fetch index={i + 1} host={SafeDiagnosticHost(browserAlternatives[i])} result=[{fetchResults[i]}]");
+                                        }
                                     }
                                     catch (Exception fetchEx)
                                     {
-                                        Console.WriteLine("SpectreTs: same-page browser fetch evaluation failed: " + SafeDiagnosticException(fetchEx));
+                                        Console.WriteLine("SpectreTs: same-origin browser fetch evaluation failed: " + SafeDiagnosticException(fetchEx));
                                     }
                                 }
                             }
