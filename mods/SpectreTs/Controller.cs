@@ -732,6 +732,35 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                             return;
                         }
 
+                        if (init.debug)
+                        {
+                            string topLevelShape = string.Join(", ", jo.Properties()
+                                .Select(p => $"{p.Name}:{p.Value?.Type}"));
+                            var nestedSessionFields = jo.Descendants()
+                                .OfType<JProperty>()
+                                .Where(p => string.Equals(p.Name, "pnr", StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(p.Name, "pnk", StringComparison.OrdinalIgnoreCase))
+                                .Select(p => p.Path)
+                                .Distinct()
+                                .ToArray();
+
+                            var firstHlsItem = jo["hlsSource"]?.Children<JObject>().FirstOrDefault();
+                            string firstHlsShape = firstHlsItem == null
+                                ? "none"
+                                : string.Join(", ", firstHlsItem.Properties()
+                                    .Select(p => $"{p.Name}:{p.Value?.Type}"));
+
+                            string qualityShape = firstHlsItem?["quality"] is JObject diagnosticQuality
+                                ? string.Join(", ", diagnosticQuality.Properties()
+                                    .Select(p => $"{p.Name}:{p.Value?.Type}"))
+                                : "none";
+
+                            Console.WriteLine($"SpectreTs: /movies/ top-level JSON fields=[{topLevelShape}]");
+                            Console.WriteLine($"SpectreTs: /movies/ nested pnr/pnk paths=[{string.Join(", ", nestedSessionFields)}]");
+                            Console.WriteLine($"SpectreTs: /movies/ first hlsSource item fields=[{firstHlsShape}]");
+                            Console.WriteLine($"SpectreTs: /movies/ first hlsSource quality keys/types=[{qualityShape}]");
+                        }
+
                         string pnr = jo?.Value<string>("pnr");
                         string pnk = jo?.Value<string>("pnk");
 
