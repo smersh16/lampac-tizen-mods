@@ -672,6 +672,14 @@ public class SpectreController : BaseOnlineController<ModuleConf>
         return $"{ex.GetType().Name}: {message}";
     }
 
+    static string SafeDiagnosticPath(string url)
+    {
+        if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out Uri parsed))
+            return "[unknown]";
+
+        return parsed.AbsolutePath;
+    }
+
     #region goMovie
     async Task<(WatchMux watch, StreamQualityTpl streams)> goMovie(string uri, long id_file, string streamId)
     {
@@ -699,10 +707,21 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                 if (init.debug)
                     Console.WriteLine("SpectreTs: Playwright page created");
 
+                if (init.debug)
+                {
+                    page.Request += (_, request) =>
+                    {
+                        Console.WriteLine($"SpectreTs: page request {request.Method} {SafeDiagnosticPath(request.Url)}");
+                    };
+                }
+
                 page.Response += async (_, resp) =>
                 {
                     try
                     {
+                        if (init.debug)
+                            Console.WriteLine($"SpectreTs: page response {resp.Request.Method} {SafeDiagnosticPath(resp.Url)} status={resp.Status}");
+
                         if (browser.IsCompleted || resp.Request.Method != "POST" || !resp.Url.Contains("/movies/"))
                             return;
 
