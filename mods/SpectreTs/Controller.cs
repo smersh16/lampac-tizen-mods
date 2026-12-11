@@ -675,7 +675,102 @@ public class SpectreController : BaseOnlineController<ModuleConf>
         if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out Uri parsed))
             return "[unknown]";
 
-        return parsed.AbsolutePath;
+        var segments = parsed.AbsolutePath.Split('/');
+        for (int i = 0; i < segments.Length; i++)
+        {
+            // HLS token paths can contain very long opaque credentials.
+            if (segments[i].Length > 80)
+                segments[i] = "[redacted]";
+        }
+
+        return string.Join("/", segments);
+    }
+
+    static string SafeDiagnosticHost(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri parsed))
+            return "[unknown]";
+
+        return $"{parsed.Scheme}://{parsed.Host}";
+    }
+
+    static bool IsHlsPlaylistUrl(string url)
+    {
+        return Uri.TryCreate(url, UriKind.Absolute, out Uri parsed)
+            && parsed.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static string SafeDiagnosticWsPayload(string payload)
+    {
+        if (string.IsNullOrEmpty(payload))
+            return "empty";
+
+        try
+        {
+            var token = JToken.Parse(payload);
+            if (token is JObject obj)
+            {
+                string fields = string.Join(", ", obj.Properties()
+                    .Take(24)
+                    .Select(p => $"{p.Name}:{p.Value?.Type}"));
+
+                string markers = string.Join(", ", obj.Properties()
+                    .Where(p => new[] { "type", "event", "action", "cmd", "status" }
+                        .Contains(p.Name, StringComparer.OrdinalIgnoreCase))
+                    .Select(p =>
+                    {
+                        if (p.Value?.Type == JTokenType.String)
+                        {
+                            string value = p.Value.Value<string>();
+                            return $"{p.Name}={(Regex.IsMatch(value ?? "", @"^[A-Za-z0-9_.:-]{1,32}$") ? value : "string(" + (value?.Length ?? 0) + ")")}";
+                        }
+
+                        if (p.Value?.Type is JTokenType.Integer or JTokenType.Float or JTokenType.Boolean)
+                            return $"{p.Name}={p.Value}";
+
+                        return $"{p.Name}:{p.Value?.Type}";
+                    }));
+
+                return $"json chars={payload.Length} fields=[{fields}] markers=[{markers}]";
+            }
+
+            return $"json type={token.Type} chars={payload.Length}";
+        }
+        catch
+        {
+            return $"non-json chars={payload.Length}";
+        }
+    }
+
+    static string SafeDiagnosticPlaylistSummary(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return "empty";
+
+        var lines = text.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0)
+            .ToArray();
+
+        var tags = lines
+            .Where(line => line.StartsWith("#", StringComparison.Ordinal))
+            .Select(line => line.Split(':')[0])
+            .Distinct()
+            .Take(12);
+
+        var uris = lines
+            .Where(line => !line.StartsWith("#", StringComparison.Ordinal))
+            .Take(3)
+            .Select(line =>
+            {
+                if (Uri.TryCreate(line, UriKind.Absolute, out Uri absolute))
+                    return $"absolute host={absolute.Host} ext={System.IO.Path.GetExtension(absolute.AbsolutePath)}";
+
+                return $"relative ext={System.IO.Path.GetExtension(line.Split('?')[0])}";
+            });
+
+        int uriCount = lines.Count(line => !line.StartsWith("#", StringComparison.Ordinal));
+        return $"chars={text.Length} tags=[{string.Join(",", tags)}] uriCount={uriCount} uriShapes=[{string.Join("; ", uris)}] map={text.Contains("#EXT-X-MAP", StringComparison.Ordinal)} key={text.Contains("#EXT-X-KEY", StringComparison.Ordinal)} streamInf={text.Contains("#EXT-X-STREAM-INF", StringComparison.Ordinal)} extinf={text.Contains("#EXTINF", StringComparison.Ordinal)}";
     }
 
     static string SafeDiagnosticHlsValue(JToken value)
@@ -710,6 +805,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
     async Task<(WatchMux watch, StreamQualityTpl streams)> goMovie(string uri, long id_file, string streamId)
     {
         bool moviesResponseSeen = false;
+        bool hlsProbeForwarded = false;
 
         try
         {
@@ -757,6 +853,45 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                     {
                         Console.WriteLine($"SpectreTs: page requestfailed {request.Method} {SafeDiagnosticPath(request.Url)} failure={request.Failure ?? "unknown"}");
                     };
+
+                    page.WebSocket += (_, ws) =>
+                    {
+                        Console.WriteLine($"SpectreTs: page websocket opened endpoint={SafeDiagnosticHost(ws.Url)}");
+
+                        int sentFrames = 0;
+                        int receivedFrames = 0;
+
+                        ws.FrameSent += (_, frame) =>
+                        {
+                            sentFrames++;
+                            if (sentFrames <= 12)
+                                Console.WriteLine($"SpectreTs: websocket frame sent #{sentFrames} {SafeDiagnosticWsPayload(frame.Text())}");
+                            else if (sentFrames == 13)
+                                Console.WriteLine("SpectreTs: websocket sent frame logging limit reached");
+                        };
+
+                        ws.FrameReceived += (_, frame) =>
+                        {
+                            receivedFrames++;
+                            if (receivedFrames <= 12)
+                                Console.WriteLine($"SpectreTs: websocket frame received #{receivedFrames} {SafeDiagnosticWsPayload(frame.Text())}");
+                            else if (receivedFrames == 13)
+                                Console.WriteLine("SpectreTs: websocket received frame logging limit reached");
+                        };
+
+                        ws.SocketError += (_, error) =>
+                        {
+                            string safeError = Regex.Replace(error ?? "unknown", @"https?://[^\\s""']+", "[URL]");
+                            if (safeError.Length > 160)
+                                safeError = safeError.Substring(0, 160);
+                            Console.WriteLine($"SpectreTs: websocket socket error={safeError}");
+                        };
+
+                        ws.Close += (_, _) =>
+                        {
+                            Console.WriteLine($"SpectreTs: page websocket closed sentFrames={sentFrames} receivedFrames={receivedFrames}");
+                        };
+                    };
                 }
 
                 page.Response += async (_, resp) =>
@@ -765,6 +900,26 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                     {
                         if (init.debug)
                             Console.WriteLine($"SpectreTs: page response {resp.Request.Method} {SafeDiagnosticPath(resp.Url)} status={resp.Status}");
+
+                        if (init.debug && IsHlsPlaylistUrl(resp.Url))
+                        {
+                            string contentType = resp.Headers.TryGetValue("content-type", out string contentTypeValue)
+                                ? contentTypeValue.Split(';')[0]
+                                : "unknown";
+                            string playlistText = null;
+
+                            try
+                            {
+                                playlistText = await resp.TextAsync().ConfigureAwait(false);
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine("SpectreTs: HLS probe body read failed: " + SafeDiagnosticException(ex));
+                            }
+
+                            Console.WriteLine($"SpectreTs: HLS probe response status={resp.Status} contentType={contentType} summary=[{SafeDiagnosticPlaylistSummary(playlistText)}]");
+                            return;
+                        }
 
                         if (browser.IsCompleted || resp.Request.Method != "POST" || !resp.Url.Contains("/movies/"))
                             return;
@@ -957,7 +1112,20 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                 await route.ContinueAsync().ConfigureAwait(false);
                         }
                         else
-                        {                            string abortReason = null;
+                        {
+                            if (init.debug
+                                && !browser.IsCompleted
+                                && !hlsProbeForwarded
+                                && route.Request.Method == "GET"
+                                && IsHlsPlaylistUrl(route.Request.Url))
+                            {
+                                hlsProbeForwarded = true;
+                                Console.WriteLine($"SpectreTs: HLS probe allowing first playlist request host={SafeDiagnosticHost(route.Request.Url)}");
+                                await route.ContinueAsync().ConfigureAwait(false);
+                                return;
+                            }
+
+                            string abortReason = null;
                             if (browser.IsCompleted)
                                 abortReason = "browser-completed";
                             else if (route.Request.Url.Contains("/stat"))
@@ -1002,6 +1170,9 @@ public class SpectreController : BaseOnlineController<ModuleConf>
 
                 if (init.debug && !moviesResponseSeen)
                     Console.WriteLine("SpectreTs: no POST /movies/ response observed before page wait completed");
+
+                if (init.debug && !hlsProbeForwarded)
+                    Console.WriteLine("SpectreTs: no HLS playlist request was allowed during the diagnostic probe");
 
                 if (init.debug && streamquality.data?.Count is not > 0)
                     Console.WriteLine("SpectreTs: no stream qualities extracted from /movies/ response");
