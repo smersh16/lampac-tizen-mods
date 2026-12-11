@@ -803,9 +803,8 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                         if (init.debug)
                         {
                             Console.WriteLine($"SpectreTs: parsed stream qualities={streamquality.data?.Count ?? 0}");
-                            Console.WriteLine("\nReferer: " + watch.requestReferer);
-                            Console.WriteLine("Origin: " + watch.requestOrigin);
-                            Console.WriteLine($"resolution: {watch.resolution} | track_id: {watch.track_id} | pnw: {watch.pnw_sec} | pnc: {watch.pnc?.Length ?? 0}");
+                            Console.WriteLine($"SpectreTs: request headers originPresent={!string.IsNullOrEmpty(watch.requestOrigin)} refererPresent={!string.IsNullOrEmpty(watch.requestReferer)}");
+                            Console.WriteLine($"SpectreTs: resolution={watch.resolution} track_id={watch.track_id} pnw={watch.pnw_sec} pncCount={watch.pnc?.Length ?? 0}");
                         }
 
                         if (!browser.IsCompleted)
