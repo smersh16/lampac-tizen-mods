@@ -1029,7 +1029,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                         {
                                             var alternativeResponse = await page.APIRequest.GetAsync(
                                                 alternatives[i],
-                                                new APIRequestContextGetOptions
+                                                new()
                                                 {
                                                     Headers = probeHeaders,
                                                     Timeout = 15000
