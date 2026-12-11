@@ -975,7 +975,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                     string value = resp.Headers[name];
                                     if (name == "cf-ray" || name == "x-request-id")
                                         return $"{name}=present";
-                                    return $"{name}={value.Length > 100 ? value.Substring(0, 100) : value}";
+                                    return $"{name}={(value.Length > 100 ? value.Substring(0, 100) : value)}";
                                 }));
 
                             string playlistText = null;
