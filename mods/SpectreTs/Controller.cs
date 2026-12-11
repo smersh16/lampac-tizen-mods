@@ -742,6 +742,41 @@ public class SpectreController : BaseOnlineController<ModuleConf>
         }
     }
 
+    static string SafeDiagnosticHtmlSummary(string html)
+    {
+        if (string.IsNullOrWhiteSpace(html))
+            return "empty";
+
+        string title = Regex.Match(html, @"(?is)<title[^>]*>(.*?)</title>").Groups[1].Value;
+        title = HttpUtility.HtmlDecode(Regex.Replace(title, @"<[^>]+>", " "));
+        title = Regex.Replace(title, @"\\s+", " ").Trim();
+
+        string text = Regex.Replace(html, @"(?is)<(script|style|noscript)\\b[^>]*>.*?</\\1>", " ");
+        text = Regex.Replace(text, @"<[^>]+>", " ");
+        text = HttpUtility.HtmlDecode(text);
+        text = Regex.Replace(text, @"\\s+", " ").Trim();
+        text = Regex.Replace(text, @"https?://[^\\s""'<>]+", "[URL]");
+        text = Regex.Replace(text, @"[A-Za-z0-9_=-]{100,}", "[long-value-redacted]");
+
+        if (title.Length > 120)
+            title = title.Substring(0, 120);
+        if (text.Length > 360)
+            text = text.Substring(0, 360);
+
+        return $"title=[{title}] text=[{text}] chars={html.Length}";
+    }
+
+    static string SafeDiagnosticHeaderHost(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "absent";
+
+        if (Uri.TryCreate(value, UriKind.Absolute, out Uri parsed))
+            return $"{parsed.Scheme}://{parsed.Host}";
+
+        return "present-unparsed";
+    }
+
     static string SafeDiagnosticPlaylistSummary(string text)
     {
         if (string.IsNullOrEmpty(text))
@@ -922,8 +957,28 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                             string contentType = resp.Headers.TryGetValue("content-type", out string contentTypeValue)
                                 ? contentTypeValue.Split(';')[0]
                                 : "unknown";
-                            string playlistText = null;
 
+                            var requestHeaders = resp.Request.Headers;
+                            string originHost = requestHeaders.TryGetValue("origin", out string originValue)
+                                ? SafeDiagnosticHeaderHost(originValue)
+                                : "absent";
+                            string refererHost = requestHeaders.TryGetValue("referer", out string refererValue)
+                                ? SafeDiagnosticHeaderHost(refererValue)
+                                : "absent";
+                            string requestShape = $"resourceType={resp.Request.ResourceType} origin={originHost} referer={refererHost} userAgentPresent={requestHeaders.ContainsKey("user-agent")} cookiePresent={requestHeaders.ContainsKey("cookie")} authorizationPresent={requestHeaders.ContainsKey("authorization")}";
+
+                            string[] responseHeaderNames = { "server", "via", "www-authenticate", "cf-cache-status", "cf-ray", "x-cache", "x-served-by", "x-request-id" };
+                            string responseHeaderSummary = string.Join(", ", responseHeaderNames
+                                .Where(name => resp.Headers.ContainsKey(name))
+                                .Select(name =>
+                                {
+                                    string value = resp.Headers[name];
+                                    if (name == "cf-ray" || name == "x-request-id")
+                                        return $"{name}=present";
+                                    return $"{name}={value.Length > 100 ? value.Substring(0, 100) : value}";
+                                }));
+
+                            string playlistText = null;
                             try
                             {
                                 playlistText = await resp.TextAsync().ConfigureAwait(false);
@@ -933,7 +988,12 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                 Console.WriteLine("SpectreTs: HLS probe body read failed: " + SafeDiagnosticException(ex));
                             }
 
-                            Console.WriteLine($"SpectreTs: HLS probe response status={resp.Status} contentType={contentType} summary=[{SafeDiagnosticPlaylistSummary(playlistText)}]");
+                            string bodySummary = resp.Status >= 400
+                                ? SafeDiagnosticHtmlSummary(playlistText)
+                                : SafeDiagnosticPlaylistSummary(playlistText);
+
+                            Console.WriteLine($"SpectreTs: HLS probe request [{requestShape}]");
+                            Console.WriteLine($"SpectreTs: HLS probe response status={resp.Status} contentType={contentType} headers=[{responseHeaderSummary}] summary=[{bodySummary}]");
                             hlsProbeFinished = true;
                             CompleteHlsProbeIfReady();
                             return;
