@@ -678,6 +678,34 @@ public class SpectreController : BaseOnlineController<ModuleConf>
         return parsed.AbsolutePath;
     }
 
+    static string SafeDiagnosticHlsValue(JToken value)
+    {
+        if (value == null)
+            return "null";
+
+        if (value.Type != JTokenType.String)
+            return $"type={value.Type}";
+
+        string link = value.Value<string>()?.Trim();
+        if (string.IsNullOrEmpty(link))
+            return "empty";
+
+        string[] alternatives = link.Split(new[] { " or " }, StringSplitOptions.RemoveEmptyEntries);
+        var descriptions = alternatives.Select((part, index) =>
+        {
+            part = part.Trim();
+            if (Uri.TryCreate(part, UriKind.Absolute, out Uri absolute))
+                return $"{index}:absolute scheme={absolute.Scheme} host={absolute.Host} extension={System.IO.Path.GetExtension(absolute.AbsolutePath)} hasQuery={!string.IsNullOrEmpty(absolute.Query)} length={part.Length}";
+
+            if (Uri.TryCreate(part, UriKind.Relative, out _))
+                return $"{index}:relative startsWithSlash={part.StartsWith("/")} hasQuery={part.Contains("?")} length={part.Length}";
+
+            return $"{index}:unparsed length={part.Length}";
+        });
+
+        return $"alternatives={alternatives.Length} [{string.Join("; ", descriptions)}]";
+    }
+
     #region goMovie
     async Task<(WatchMux watch, StreamQualityTpl streams)> goMovie(string uri, long id_file, string streamId)
     {
@@ -790,10 +818,26 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                     .Select(p => $"{p.Name}:{p.Value?.Type}"))
                                 : "none";
 
+                            var diagnosticHlsItems = jo["hlsSource"]?.Children<JObject>().ToArray() ?? Array.Empty<JObject>();
                             Console.WriteLine($"SpectreTs: /movies/ top-level JSON fields=[{topLevelShape}]");
                             Console.WriteLine($"SpectreTs: /movies/ nested pnr/pnk paths=[{string.Join(", ", nestedSessionFields)}]");
                             Console.WriteLine($"SpectreTs: /movies/ first hlsSource item fields=[{firstHlsShape}]");
                             Console.WriteLine($"SpectreTs: /movies/ first hlsSource quality keys/types=[{qualityShape}]");
+                            Console.WriteLine($"SpectreTs: /movies/ hlsSource item count={diagnosticHlsItems.Length}");
+
+                            for (int i = 0; i < diagnosticHlsItems.Length; i++)
+                            {
+                                var item = diagnosticHlsItems[i];
+                                string label = item["label"]?.ToString() ?? "[none]";
+                                bool isDefault = (bool?)item["default"] == true;
+                                bool audioIdPresent = !string.IsNullOrEmpty(item["audioId"]?.ToString());
+                                string links = item["quality"] is JObject itemQuality
+                                    ? string.Join(", ", itemQuality.Properties()
+                                        .Select(p => $"{p.Name}:[{SafeDiagnosticHlsValue(p.Value)}]"))
+                                    : "none";
+
+                                Console.WriteLine($"SpectreTs: /movies/ hlsSource[{i}] label={label} default={isDefault} audioIdPresent={audioIdPresent} quality=[{links}]");
+                            }
                         }
 
                         string pnr = jo?.Value<string>("pnr");
@@ -913,15 +957,28 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                 await route.ContinueAsync().ConfigureAwait(false);
                         }
                         else
-                        {                            if (browser.IsCompleted ||
-                                route.Request.Url.Contains("/stat") ||
-                                route.Request.Url.Contains("/lists.php") ||
-                                route.Request.Url.Contains(".m3u8") ||
-                                route.Request.Url.EndsWith(".cekh8i") ||
-                                route.Request.Url.EndsWith(".css") ||
-                                route.Request.Url.EndsWith(".svg") ||
-                                route.Request.Url.EndsWith("blank.mp4"))
+                        {                            string abortReason = null;
+                            if (browser.IsCompleted)
+                                abortReason = "browser-completed";
+                            else if (route.Request.Url.Contains("/stat"))
+                                abortReason = "stat";
+                            else if (route.Request.Url.Contains("/lists.php"))
+                                abortReason = "lists";
+                            else if (route.Request.Url.Contains(".m3u8"))
+                                abortReason = "hls-playlist";
+                            else if (route.Request.Url.EndsWith(".cekh8i"))
+                                abortReason = "cekh8i";
+                            else if (route.Request.Url.EndsWith(".css"))
+                                abortReason = "css";
+                            else if (route.Request.Url.EndsWith(".svg"))
+                                abortReason = "svg";
+                            else if (route.Request.Url.EndsWith("blank.mp4"))
+                                abortReason = "blank-video";
+
+                            if (!string.IsNullOrEmpty(abortReason))
                             {
+                                if (init.debug)
+                                    Console.WriteLine($"SpectreTs: route aborted method={route.Request.Method} path={SafeDiagnosticPath(route.Request.Url)} reason={abortReason}");
                                 await route.AbortAsync();
                                 return;
                             }
