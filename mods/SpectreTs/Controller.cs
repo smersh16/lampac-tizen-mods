@@ -894,6 +894,8 @@ public class SpectreController : BaseOnlineController<ModuleConf>
         bool waitForHlsProbe = false;
         string[] diagnosticHlsAlternatives = Array.Empty<string>();
         var diagnosticHlsAlternativesReady = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string diagnosticPrimaryHlsUrl = null;
+        var diagnosticBrowserAlternativeUrls = new HashSet<string>(StringComparer.Ordinal);
 
         try
         {
@@ -963,9 +965,16 @@ public class SpectreController : BaseOnlineController<ModuleConf>
 
                         if (hlsProbeForwarded && IsHlsPlaylistUrl(request.Url))
                         {
-                            hlsProbeFinished = true;
-                            Console.WriteLine($"SpectreTs: HLS probe request failed before response failure={request.Failure ?? "unknown"}");
-                            CompleteHlsProbeIfReady();
+                            if (string.Equals(request.Url, diagnosticPrimaryHlsUrl, StringComparison.Ordinal))
+                            {
+                                hlsProbeFinished = true;
+                                Console.WriteLine($"SpectreTs: primary HLS browser request failed failure={request.Failure ?? "unknown"}");
+                                CompleteHlsProbeIfReady();
+                            }
+                            else if (diagnosticBrowserAlternativeUrls.Contains(request.Url))
+                            {
+                                Console.WriteLine($"SpectreTs: alternative HLS browser fetch failed host={SafeDiagnosticHost(request.Url)} failure={request.Failure ?? "unknown"}");
+                            }
                         }
                     };
 
@@ -1038,7 +1047,10 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                             return;
                         }
 
-                        if (init.debug && IsHlsPlaylistUrl(resp.Url))
+                        bool isPrimaryHlsProbe = string.Equals(resp.Url, diagnosticPrimaryHlsUrl, StringComparison.Ordinal);
+                        bool isBrowserAlternativeProbe = diagnosticBrowserAlternativeUrls.Contains(resp.Url);
+
+                        if (init.debug && IsHlsPlaylistUrl(resp.Url) && (isPrimaryHlsProbe || isBrowserAlternativeProbe))
                         {
                             string contentType = resp.Headers.TryGetValue("content-type", out string contentTypeValue)
                                 ? contentTypeValue.Split(';')[0]
@@ -1071,20 +1083,20 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                             }
                             catch (Exception ex)
                             {
-                                Console.WriteLine("SpectreTs: HLS probe body read failed: " + SafeDiagnosticException(ex));
+                                Console.WriteLine("SpectreTs: HLS browser probe body read failed: " + SafeDiagnosticException(ex));
                             }
 
                             string bodySummary = resp.Status >= 400
                                 ? SafeDiagnosticHtmlSummary(playlistText)
                                 : SafeDiagnosticPlaylistSummary(playlistText);
 
-                            Console.WriteLine($"SpectreTs: HLS probe request [{requestShape}]");
-                            Console.WriteLine($"SpectreTs: HLS probe response status={resp.Status} contentType={contentType} headers=[{responseHeaderSummary}] summary=[{bodySummary}]");
+                            string probeKind = isPrimaryHlsProbe ? "primary" : "alternative";
+                            Console.WriteLine($"SpectreTs: HLS browser {probeKind} response request=[{requestShape}] status={resp.Status} contentType={contentType} headers=[{responseHeaderSummary}] summary=[{bodySummary}]");
 
-                            // A 403 on the first CDN does not prove that the other advertised
-                            // alternatives are unusable. Probe the remaining URLs sequentially,
-                            // preserving the safe request headers, without changing playback.
-                            if (resp.Status >= 400)
+                            // A browser-side fetch from this same page uses the browser network
+                            // stack, CORS processing and browser-generated Origin/Referer headers.
+                            // This is intentionally a diagnostic probe; player playback is unchanged.
+                            if (isPrimaryHlsProbe && resp.Status >= 400)
                             {
                                 if (!diagnosticHlsAlternativesReady.Task.IsCompleted)
                                     await Task.WhenAny(diagnosticHlsAlternativesReady.Task, Task.Delay(3000)).ConfigureAwait(false);
@@ -1093,100 +1105,40 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                     ? diagnosticHlsAlternativesReady.Task.Result
                                     : Array.Empty<string>();
 
-                                var probeHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                                foreach (string headerName in new[] { "origin", "referer", "user-agent", "accept", "accept-language" })
-                                {
-                                    if (requestHeaders.TryGetValue(headerName, out string headerValue)
-                                        && !string.IsNullOrWhiteSpace(headerValue))
-                                        probeHeaders[headerName] = headerValue;
-                                }
+                                var browserAlternatives = alternatives.Skip(1).ToArray();
+                                foreach (string alternative in browserAlternatives)
+                                    diagnosticBrowserAlternativeUrls.Add(alternative);
 
-                                if (alternatives.Length <= 1)
+                                if (browserAlternatives.Length == 0)
                                 {
-                                    Console.WriteLine("SpectreTs: HLS alternative probes skipped; no additional safe alternatives were parsed");
+                                    Console.WriteLine("SpectreTs: browser alternative probes skipped; no additional URLs were parsed");
                                 }
                                 else
                                 {
-                                    for (int i = 1; i < alternatives.Length; i++)
+                                    Console.WriteLine($"SpectreTs: starting same-page browser fetch probes count={browserAlternatives.Length}");
+
+                                    try
                                     {
-                                        try
-                                        {
-                                            var alternativeResponse = await page.APIRequest.GetAsync(
-                                                alternatives[i],
-                                                new()
-                                                {
-                                                    Headers = probeHeaders,
-                                                    Timeout = 15000
-                                                }).ConfigureAwait(false);
+                                        string[] fetchResults = await page.EvaluateAsync<string[]>(
+                                            "async (urls) => { const out = []; for (const url of urls) { try { const r = await fetch(url, { method: 'GET', cache: 'no-store' }); let body = ''; try { body = await r.text(); } catch (_) {} out.push('status=' + r.status + ' contentType=' + (r.headers.get('content-type') || 'unknown') + ' chars=' + body.length + ' m3u8=' + body.trimStart().startsWith('#EXTM3U')); } catch (e) { out.push('fetch-error=' + String(e).slice(0, 120)); } } return out; }",
+                                            browserAlternatives).ConfigureAwait(false);
 
-                                            string alternativeContentType = alternativeResponse.Headers.TryGetValue("content-type", out string altContentType)
-                                                ? altContentType.Split(';')[0]
-                                                : "unknown";
-                                            string alternativeServer = alternativeResponse.Headers.TryGetValue("server", out string altServer)
-                                                ? altServer
-                                                : "unknown";
-
-                                            string alternativeBody = null;
-                                            try
-                                            {
-                                                alternativeBody = await alternativeResponse.TextAsync().ConfigureAwait(false);
-                                            }
-                                            catch (Exception bodyEx)
-                                            {
-                                                Console.WriteLine($"SpectreTs: HLS alternative probe body read failed index={i} error={SafeDiagnosticException(bodyEx)}");
-                                            }
-
-                                            string alternativeSummary = alternativeResponse.Status >= 400
-                                                ? SafeDiagnosticHtmlSummary(alternativeBody)
-                                                : SafeDiagnosticPlaylistSummary(alternativeBody);
-                                            string alternativeHeaders = string.Join(", ", new[] { "via", "www-authenticate", "x-cache", "cf-cache-status", "content-length" }
-                                                .Where(name => alternativeResponse.Headers.ContainsKey(name))
-                                                .Select(name => $"{name}={(alternativeResponse.Headers[name].Length > 100 ? alternativeResponse.Headers[name].Substring(0, 100) : alternativeResponse.Headers[name])}"));
-
-                                            Console.WriteLine($"SpectreTs: HLS alternative probe index={i} host={SafeDiagnosticHost(alternatives[i])} status={alternativeResponse.Status} contentType={alternativeContentType} server={alternativeServer} headers=[{alternativeHeaders}] summary=[{alternativeSummary}]");
-
-                                            // Compare the same signed link with each browser-origin
-                                            // header omitted in turn. This isolates hotlink/header
-                                            // policy without changing playback or logging the URL.
-                                            if (i == 1 && alternativeResponse.Status >= 400)
-                                            {
-                                                foreach (string omittedHeader in new[] { "origin", "referer" })
-                                                {
-                                                    try
-                                                    {
-                                                        var variantHeaders = new Dictionary<string, string>(probeHeaders, StringComparer.OrdinalIgnoreCase);
-                                                        variantHeaders.Remove(omittedHeader);
-                                                        var variantResponse = await page.APIRequest.GetAsync(
-                                                            alternatives[i],
-                                                            new()
-                                                            {
-                                                                Headers = variantHeaders,
-                                                                Timeout = 15000
-                                                            }).ConfigureAwait(false);
-
-                                                        string variantType = variantResponse.Headers.TryGetValue("content-type", out string variantContentType)
-                                                            ? variantContentType.Split(';')[0]
-                                                            : "unknown";
-                                                        Console.WriteLine($"SpectreTs: HLS header variant omitted={omittedHeader} status={variantResponse.Status} contentType={variantType} server={(variantResponse.Headers.TryGetValue("server", out string variantServer) ? variantServer : "unknown")}");
-                                                        await variantResponse.DisposeAsync().ConfigureAwait(false);
-                                                    }
-                                                    catch (Exception variantEx)
-                                                    {
-                                                        Console.WriteLine($"SpectreTs: HLS header variant omitted={omittedHeader} failed={SafeDiagnosticException(variantEx)}");
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        catch (Exception probeEx)
-                                        {
-                                            Console.WriteLine($"SpectreTs: HLS alternative probe index={i} host={SafeDiagnosticHost(alternatives[i])} failed={SafeDiagnosticException(probeEx)}");
-                                        }
+                                        for (int i = 0; i < fetchResults.Length; i++)
+                                            Console.WriteLine($"SpectreTs: same-page browser fetch index={i + 1} host={SafeDiagnosticHost(browserAlternatives[i])} result=[{fetchResults[i]}]");
+                                    }
+                                    catch (Exception fetchEx)
+                                    {
+                                        Console.WriteLine("SpectreTs: same-page browser fetch evaluation failed: " + SafeDiagnosticException(fetchEx));
                                     }
                                 }
                             }
 
-                            hlsProbeFinished = true;
-                            CompleteHlsProbeIfReady();
+                            if (isPrimaryHlsProbe)
+                            {
+                                hlsProbeFinished = true;
+                                CompleteHlsProbeIfReady();
+                            }
+
                             return;
                         }
 
@@ -1245,6 +1197,10 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                         || parsed.Host.EndsWith(".reserve-stream.com", StringComparison.OrdinalIgnoreCase)))
                                 .Take(3)
                                 .ToArray();
+
+                            diagnosticBrowserAlternativeUrls.Clear();
+                            foreach (string alternative in diagnosticHlsAlternatives.Skip(1))
+                                diagnosticBrowserAlternativeUrls.Add(alternative);
 
                             diagnosticHlsAlternativesReady.TrySetResult(diagnosticHlsAlternatives);
                             Console.WriteLine($"SpectreTs: HLS alternatives prepared count={diagnosticHlsAlternatives.Length} hosts=[{string.Join(", ", diagnosticHlsAlternatives.Select(SafeDiagnosticHost))}]");
@@ -1427,11 +1383,21 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                         {
                             if (init.debug
                                 && !browser.IsCompleted
+                                && diagnosticBrowserAlternativeUrls.Contains(route.Request.Url))
+                            {
+                                Console.WriteLine($"SpectreTs: route allowing exact browser alternative probe host={SafeDiagnosticHost(route.Request.Url)}");
+                                await route.ContinueAsync().ConfigureAwait(false);
+                                return;
+                            }
+
+                            if (init.debug
+                                && !browser.IsCompleted
                                 && !hlsProbeForwarded
                                 && route.Request.Method == "GET"
                                 && IsHlsPlaylistUrl(route.Request.Url))
                             {
                                 hlsProbeForwarded = true;
+                                diagnosticPrimaryHlsUrl = route.Request.Url;
                                 Console.WriteLine($"SpectreTs: HLS probe allowing first playlist request host={SafeDiagnosticHost(route.Request.Url)}");
                                 await route.ContinueAsync().ConfigureAwait(false);
                                 return;
