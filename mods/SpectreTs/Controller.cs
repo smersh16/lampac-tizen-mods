@@ -806,6 +806,9 @@ public class SpectreController : BaseOnlineController<ModuleConf>
     {
         bool moviesResponseSeen = false;
         bool hlsProbeForwarded = false;
+        bool hlsProbeFinished = false;
+        bool moviesResponseProcessed = false;
+        bool waitForHlsProbe = false;
 
         try
         {
@@ -828,6 +831,12 @@ public class SpectreController : BaseOnlineController<ModuleConf>
 
                 if (init.debug)
                     Console.WriteLine("SpectreTs: Playwright page created");
+
+                void CompleteHlsProbeIfReady()
+                {
+                    if (waitForHlsProbe && moviesResponseProcessed && hlsProbeFinished && !browser.IsCompleted)
+                        browser.SetPageResult(null);
+                }
 
                 if (init.debug)
                 {
@@ -852,6 +861,13 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                     page.RequestFailed += (_, request) =>
                     {
                         Console.WriteLine($"SpectreTs: page requestfailed {request.Method} {SafeDiagnosticPath(request.Url)} failure={request.Failure ?? "unknown"}");
+
+                        if (hlsProbeForwarded && IsHlsPlaylistUrl(request.Url))
+                        {
+                            hlsProbeFinished = true;
+                            Console.WriteLine($"SpectreTs: HLS probe request failed before response failure={request.Failure ?? "unknown"}");
+                            CompleteHlsProbeIfReady();
+                        }
                     };
 
                     page.WebSocket += (_, ws) =>
@@ -918,6 +934,8 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                             }
 
                             Console.WriteLine($"SpectreTs: HLS probe response status={resp.Status} contentType={contentType} summary=[{SafeDiagnosticPlaylistSummary(playlistText)}]");
+                            hlsProbeFinished = true;
+                            CompleteHlsProbeIfReady();
                             return;
                         }
 
@@ -1080,8 +1098,20 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                             Console.WriteLine($"SpectreTs: resolution={watch.resolution} track_id={watch.track_id} pnw={watch.pnw_sec} pncCount={watch.pnc?.Length ?? 0}");
                         }
 
+                        moviesResponseProcessed = true;
+                        waitForHlsProbe = init.debug
+                            && hlsProbeForwarded
+                            && (string.IsNullOrEmpty(pnr) || string.IsNullOrEmpty(pnk));
+
                         if (!browser.IsCompleted)
-                            browser.SetPageResult(null);
+                        {
+                            if (!waitForHlsProbe || hlsProbeFinished)
+                                browser.SetPageResult(null);
+                            else if (init.debug)
+                                Console.WriteLine("SpectreTs: waiting for first HLS probe response before closing Playwright page");
+                        }
+
+                        CompleteHlsProbeIfReady();
                     }
                     catch (Exception ex)
                     {
@@ -1173,6 +1203,9 @@ public class SpectreController : BaseOnlineController<ModuleConf>
 
                 if (init.debug && !hlsProbeForwarded)
                     Console.WriteLine("SpectreTs: no HLS playlist request was allowed during the diagnostic probe");
+
+                if (init.debug && waitForHlsProbe && !hlsProbeFinished)
+                    Console.WriteLine("SpectreTs: HLS probe did not finish before Playwright wait timeout");
 
                 if (init.debug && streamquality.data?.Count is not > 0)
                     Console.WriteLine("SpectreTs: no stream qualities extracted from /movies/ response");
