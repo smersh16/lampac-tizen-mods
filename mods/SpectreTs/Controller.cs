@@ -297,8 +297,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                             voice_name: translation,
                                             streamlink: streamlink
                                         );
-                                    }
-                                }
+                                    }                                }
                             }
                         }
                     }
@@ -598,7 +597,6 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                 root = await httpHydra.Get<JObject>($"{init.apihost}/?token={init.token}&kp={kinopoisk_id}&imdb={imdb_id}&token_movie={token_movie}", safety: true);
                 if (root == null)
                     return (true, 0, null);
-
                 if (root.ContainsKey("data"))
                 {
                     res.data = root.GetValue("data");
@@ -712,6 +710,24 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                     page.Request += (_, request) =>
                     {
                         Console.WriteLine($"SpectreTs: page request {request.Method} {SafeDiagnosticPath(request.Url)}");
+                    };
+
+                    page.RequestFinished += async (_, request) =>
+                    {
+                        try
+                        {
+                            var response = await request.ResponseAsync().ConfigureAwait(false);
+                            Console.WriteLine($"SpectreTs: page requestfinished {request.Method} {SafeDiagnosticPath(request.Url)} status={response?.Status.ToString() ?? "no-response"}");
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine("SpectreTs: page requestfinished response lookup exception: " + SafeDiagnosticException(ex));
+                        }
+                    };
+
+                    page.RequestFailed += (_, request) =>
+                    {
+                        Console.WriteLine($"SpectreTs: page requestfailed {request.Method} {SafeDiagnosticPath(request.Url)} failure={request.Failure ?? "unknown"}");
                     };
                 }
 
@@ -897,8 +913,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                 await route.ContinueAsync().ConfigureAwait(false);
                         }
                         else
-                        {
-                            if (browser.IsCompleted ||
+                        {                            if (browser.IsCompleted ||
                                 route.Request.Url.Contains("/stat") ||
                                 route.Request.Url.Contains("/lists.php") ||
                                 route.Request.Url.Contains(".m3u8") ||
