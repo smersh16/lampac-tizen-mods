@@ -747,7 +747,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
         if (string.IsNullOrEmpty(text))
             return "empty";
 
-        var lines = text.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries)
+        var lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.Trim())
             .Where(line => line.Length > 0)
             .ToArray();
@@ -881,7 +881,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
 
                         ws.SocketError += (_, error) =>
                         {
-                            string safeError = Regex.Replace(error ?? "unknown", @"https?://[^\\s""']+", "[URL]");
+                            string safeError = Regex.Replace(error ?? "unknown", @"https?://[^\s""']+", "[URL]");
                             if (safeError.Length > 160)
                                 safeError = safeError.Substring(0, 160);
                             Console.WriteLine($"SpectreTs: websocket socket error={safeError}");
