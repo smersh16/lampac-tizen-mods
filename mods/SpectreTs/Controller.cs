@@ -844,6 +844,8 @@ public class SpectreController : BaseOnlineController<ModuleConf>
         bool hlsProbeFinished = false;
         bool moviesResponseProcessed = false;
         bool waitForHlsProbe = false;
+        string[] diagnosticHlsAlternatives = Array.Empty<string>();
+        var diagnosticHlsAlternativesReady = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         try
         {
@@ -994,6 +996,76 @@ public class SpectreController : BaseOnlineController<ModuleConf>
 
                             Console.WriteLine($"SpectreTs: HLS probe request [{requestShape}]");
                             Console.WriteLine($"SpectreTs: HLS probe response status={resp.Status} contentType={contentType} headers=[{responseHeaderSummary}] summary=[{bodySummary}]");
+
+                            // A 403 on the first CDN does not prove that the other advertised
+                            // alternatives are unusable. Probe the remaining URLs sequentially,
+                            // preserving the safe request headers, without changing playback.
+                            if (resp.Status >= 400)
+                            {
+                                if (!diagnosticHlsAlternativesReady.Task.IsCompleted)
+                                    await Task.WhenAny(diagnosticHlsAlternativesReady.Task, Task.Delay(3000)).ConfigureAwait(false);
+
+                                var alternatives = diagnosticHlsAlternativesReady.Task.IsCompleted
+                                    ? diagnosticHlsAlternativesReady.Task.Result
+                                    : Array.Empty<string>();
+
+                                var probeHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                                foreach (string headerName in new[] { "origin", "referer", "user-agent", "accept", "accept-language" })
+                                {
+                                    if (requestHeaders.TryGetValue(headerName, out string headerValue)
+                                        && !string.IsNullOrWhiteSpace(headerValue))
+                                        probeHeaders[headerName] = headerValue;
+                                }
+
+                                if (alternatives.Length <= 1)
+                                {
+                                    Console.WriteLine("SpectreTs: HLS alternative probes skipped; no additional safe alternatives were parsed");
+                                }
+                                else
+                                {
+                                    for (int i = 1; i < alternatives.Length; i++)
+                                    {
+                                        try
+                                        {
+                                            var alternativeResponse = await page.APIRequest.GetAsync(
+                                                alternatives[i],
+                                                new APIRequestContextGetOptions
+                                                {
+                                                    Headers = probeHeaders,
+                                                    Timeout = 15000
+                                                }).ConfigureAwait(false);
+
+                                            string alternativeContentType = alternativeResponse.Headers.TryGetValue("content-type", out string altContentType)
+                                                ? altContentType.Split(';')[0]
+                                                : "unknown";
+                                            string alternativeServer = alternativeResponse.Headers.TryGetValue("server", out string altServer)
+                                                ? altServer
+                                                : "unknown";
+
+                                            string alternativeBody = null;
+                                            try
+                                            {
+                                                alternativeBody = await alternativeResponse.TextAsync().ConfigureAwait(false);
+                                            }
+                                            catch (Exception bodyEx)
+                                            {
+                                                Console.WriteLine($"SpectreTs: HLS alternative probe body read failed index={i} error={SafeDiagnosticException(bodyEx)}");
+                                            }
+
+                                            string alternativeSummary = alternativeResponse.Status >= 400
+                                                ? SafeDiagnosticHtmlSummary(alternativeBody)
+                                                : SafeDiagnosticPlaylistSummary(alternativeBody);
+
+                                            Console.WriteLine($"SpectreTs: HLS alternative probe index={i} host={SafeDiagnosticHost(alternatives[i])} status={alternativeResponse.Status} contentType={alternativeContentType} server={alternativeServer} summary=[{alternativeSummary}]");
+                                        }
+                                        catch (Exception probeEx)
+                                        {
+                                            Console.WriteLine($"SpectreTs: HLS alternative probe index={i} host={SafeDiagnosticHost(alternatives[i])} failed={SafeDiagnosticException(probeEx)}");
+                                        }
+                                    }
+                                }
+                            }
+
                             hlsProbeFinished = true;
                             CompleteHlsProbeIfReady();
                             return;
@@ -1011,6 +1083,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                         {
                             if (init.debug)
                                 Console.WriteLine($"SpectreTs: /movies/ rejected with HTTP {resp.Status}");
+                            diagnosticHlsAlternativesReady.TrySetResult(Array.Empty<string>());
                             browser.SetPageResult(null);
                             return;
                         }
@@ -1024,8 +1097,38 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                         {
                             if (init.debug)
                                 Console.WriteLine("SpectreTs: /movies/ JSON deserialized to null");
+                            diagnosticHlsAlternativesReady.TrySetResult(Array.Empty<string>());
                             browser.SetPageResult(null);
                             return;
+                        }
+
+                        if (init.debug)
+                        {
+                            var defaultItem = jo["hlsSource"]?.Children<JObject>()
+                                .FirstOrDefault(x => (bool?)x["default"] == true)
+                                ?? jo["hlsSource"]?.Children<JObject>().FirstOrDefault();
+
+                            var quality = defaultItem?["quality"] as JObject;
+                            JToken qualityValue = quality?["1080"]
+                                ?? quality?.Properties().FirstOrDefault()?.Value;
+
+                            string rawAlternatives = qualityValue?.Type == JTokenType.String
+                                ? qualityValue.Value<string>()
+                                : null;
+
+                            diagnosticHlsAlternatives = (rawAlternatives ?? "")
+                                .Split(new[] { " or " }, StringSplitOptions.RemoveEmptyEntries)
+                                .Select(x => x.Trim())
+                                .Where(x => Uri.TryCreate(x, UriKind.Absolute, out Uri parsed)
+                                    && parsed.Scheme == Uri.UriSchemeHttps
+                                    && (parsed.Host.EndsWith(".userplay.live", StringComparison.OrdinalIgnoreCase)
+                                        || parsed.Host.EndsWith(".play-revers.live", StringComparison.OrdinalIgnoreCase)
+                                        || parsed.Host.EndsWith(".reserve-stream.com", StringComparison.OrdinalIgnoreCase)))
+                                .Take(3)
+                                .ToArray();
+
+                            diagnosticHlsAlternativesReady.TrySetResult(diagnosticHlsAlternatives);
+                            Console.WriteLine($"SpectreTs: HLS alternatives prepared count={diagnosticHlsAlternatives.Length} hosts=[{string.Join(", ", diagnosticHlsAlternatives.Select(SafeDiagnosticHost))}]");
                         }
 
                         if (init.debug)
