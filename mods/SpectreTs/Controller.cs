@@ -1055,7 +1055,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
 
                     page.WebSocket += (_, ws) =>
                     {
-                        Console.WriteLine($"SpectreTs: page websocket opened endpoint={SafeDiagnosticHost(ws.Url)}");
+                        Console.WriteLine($"SpectreTs: page websocket opened endpoint={SafeDiagnosticHost(ws.Url)} path={SafeDiagnosticPath(ws.Url)}");
 
                         int sentFrames = 0;
                         int receivedFrames = 0;
@@ -1100,6 +1100,27 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                         if (init.debug)
                             Console.WriteLine($"SpectreTs: page response {resp.Request.Method} {SafeDiagnosticPath(resp.Url)} status={resp.Status}");
 
+                        if (init.debug && resp.Request.ResourceType == "script")
+                        {
+                            try
+                            {
+                                string scriptText = await resp.TextAsync().ConfigureAwait(false);
+                                string[] markers = {
+                                    "WebSocket", "config_update", "playback_start", "edge_hash",
+                                    "Accepts-Controls", "Authorizations", "hlsSource", "audioId",
+                                    "master.m3u8", "XMLHttpRequest"
+                                };
+                                string found = string.Join(",", markers.Where(marker =>
+                                    scriptText.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0));
+                                bool hasWsUrl = Regex.IsMatch(scriptText, @"wss?://", RegexOptions.IgnoreCase);
+                                Console.WriteLine($"SpectreTs: page script probe path={SafeDiagnosticPath(resp.Url)} chars={scriptText.Length} markers=[{found}] websocketUrlLiteral={hasWsUrl}");
+                            }
+                            catch (Exception scriptEx)
+                            {
+                                Console.WriteLine("SpectreTs: page script probe failed: " + SafeDiagnosticException(scriptEx));
+                            }
+                        }
+
                         if (init.debug
                             && resp.Request.Method == "POST"
                             && Uri.TryCreate(resp.Url, UriKind.Absolute, out Uri responseUri)
@@ -1138,7 +1159,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                             string refererHost = requestHeaders.TryGetValue("referer", out string refererValue)
                                 ? SafeDiagnosticHeaderHost(refererValue)
                                 : "absent";
-                            string requestShape = $"resourceType={resp.Request.ResourceType} origin={originHost} referer={refererHost} userAgentPresent={requestHeaders.ContainsKey("user-agent")} cookiePresent={requestHeaders.ContainsKey("cookie")} authorizationPresent={requestHeaders.ContainsKey("authorization")}";
+                            string requestShape = $"resourceType={resp.Request.ResourceType} origin={originHost} referer={refererHost} userAgentPresent={requestHeaders.ContainsKey("user-agent")} cookiePresent={requestHeaders.ContainsKey("cookie")} authorizationPresent={requestHeaders.ContainsKey("authorization")} authorizationsPresent={requestHeaders.ContainsKey("authorizations")} acceptsControlsPresent={requestHeaders.ContainsKey("accepts-controls")}";
 
                             string[] responseHeaderNames = { "server", "via", "www-authenticate", "cf-cache-status", "cf-ray", "x-cache", "x-served-by", "x-request-id" };
                             string responseHeaderSummary = string.Join(", ", responseHeaderNames
@@ -1322,11 +1343,17 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                     .Select(p => $"{p.Name}:{p.Value?.Type}"))
                                 : "none";
 
+                            string completeJsonShape = string.Join(", ", jo.DescendantsAndSelf()
+                                .OfType<JProperty>()
+                                .Take(100)
+                                .Select(p => $"{p.Path}:{p.Value?.Type}"));
+
                             var diagnosticHlsItems = jo["hlsSource"]?.Children<JObject>().ToArray() ?? Array.Empty<JObject>();
                             Console.WriteLine($"SpectreTs: /movies/ top-level JSON fields=[{topLevelShape}]");
                             Console.WriteLine($"SpectreTs: /movies/ nested pnr/pnk paths=[{string.Join(", ", nestedSessionFields)}]");
                             Console.WriteLine($"SpectreTs: /movies/ first hlsSource item fields=[{firstHlsShape}]");
                             Console.WriteLine($"SpectreTs: /movies/ first hlsSource quality keys/types=[{qualityShape}]");
+                            Console.WriteLine($"SpectreTs: /movies/ complete JSON shape=[{completeJsonShape}]");
                             Console.WriteLine($"SpectreTs: /movies/ hlsSource item count={diagnosticHlsItems.Length}");
 
                             for (int i = 0; i < diagnosticHlsItems.Length; i++)
