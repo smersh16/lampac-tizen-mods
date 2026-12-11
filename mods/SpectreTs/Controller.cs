@@ -777,6 +777,32 @@ public class SpectreController : BaseOnlineController<ModuleConf>
         return "present-unparsed";
     }
 
+    static string SafeDiagnosticUri(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "empty";
+
+        if (!Uri.TryCreate(value, UriKind.Absolute, out Uri parsed))
+            return $"unparsed length={value.Length}";
+
+        var segments = parsed.AbsolutePath.Split('/');
+        for (int i = 0; i < segments.Length; i++)
+        {
+            // Opaque CDN credentials are often embedded in path segments.
+            if (segments[i].Length > 24)
+                segments[i] = "[redacted]";
+        }
+
+        string path = string.Join("/", segments);
+        string queryKeys = string.Join(",", parsed.Query.TrimStart('?')
+            .Split(new[] { '&' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => part.Split('=')[0])
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .Take(12));
+
+        return $"{parsed.Scheme}://{parsed.Host}{path} queryKeys=[{queryKeys}]";
+    }
+
     static string SafeDiagnosticErrorPayload(string payload)
     {
         if (string.IsNullOrWhiteSpace(payload))
@@ -832,7 +858,9 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                 {
                     "type", "event", "action", "code", "status", "error",
                     "message", "reason", "description", "name", "category",
-                    "httpstatus", "errorcode", "errormessage"
+                    "httpstatus", "errorcode", "errormessage", "details",
+                    "url", "manifesturl", "responseurl", "errorname",
+                    "errorstack", "httptext", "mediaerrormessage"
                 };
 
                 string markers = string.Join(", ", obj.DescendantsAndSelf()
@@ -847,7 +875,13 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                             return $"{p.Path}=[REDACTED]";
 
                         if (p.Value?.Type == JTokenType.String)
-                            return $"{p.Path}=[{Redact(p.Value.Value<string>())}]";
+                        {
+                            string value = p.Value.Value<string>();
+                            if (p.Name.IndexOf("url", StringComparison.OrdinalIgnoreCase) >= 0)
+                                return $"{p.Path}=[{SafeDiagnosticUri(value)}]";
+
+                            return $"{p.Path}=[{Redact(value)}]";
+                        }
 
                         if (p.Value?.Type is JTokenType.Integer or JTokenType.Float or JTokenType.Boolean)
                             return $"{p.Path}={p.Value}";
