@@ -777,6 +777,54 @@ public class SpectreController : BaseOnlineController<ModuleConf>
         return "present-unparsed";
     }
 
+    static string SafeDiagnosticErrorPayload(string payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload))
+            return "empty";
+
+        string Redact(string value)
+        {
+            value = Regex.Replace(value ?? "", @"https?://[^\s""'<>]+", "[URL]");
+            value = Regex.Replace(value, @"(?i)\b(token_movie|token|pnk|pnr|sid)=?[^&\s,;""']*", "$1=[REDACTED]");
+            value = Regex.Replace(value, @"[A-Za-z0-9_=-]{100,}", "[long-value-redacted]");
+            value = Regex.Replace(value, @"\s+", " ").Trim();
+            return value.Length > 120 ? value.Substring(0, 120) : value;
+        }
+
+        try
+        {
+            var token = JToken.Parse(payload);
+            if (token is JObject obj)
+            {
+                string fields = string.Join(", ", obj.Properties()
+                    .Take(32)
+                    .Select(p => $"{p.Name}:{p.Value?.Type}"));
+
+                var markerNames = new[] { "type", "event", "action", "code", "status", "error", "message", "reason", "description" };
+                string markers = string.Join(", ", obj.Properties()
+                    .Where(p => markerNames.Contains(p.Name, StringComparer.OrdinalIgnoreCase))
+                    .Select(p =>
+                    {
+                        if (p.Value?.Type == JTokenType.String)
+                            return $"{p.Name}=[{Redact(p.Value.Value<string>())}]";
+
+                        if (p.Value?.Type is JTokenType.Integer or JTokenType.Float or JTokenType.Boolean)
+                            return $"{p.Name}={p.Value}";
+
+                        return $"{p.Name}:{p.Value?.Type}";
+                    }));
+
+                return $"json chars={payload.Length} fields=[{fields}] markers=[{markers}]";
+            }
+
+            return $"json type={token.Type} chars={payload.Length}";
+        }
+        catch
+        {
+            return $"non-json chars={payload.Length} preview=[{Redact(payload)}]";
+        }
+    }
+
     static string SafeDiagnosticPlaylistSummary(string text)
     {
         if (string.IsNullOrEmpty(text))
@@ -880,6 +928,20 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                     page.Request += (_, request) =>
                     {
                         Console.WriteLine($"SpectreTs: page request {request.Method} {SafeDiagnosticPath(request.Url)}");
+
+                        if (request.Method == "POST"
+                            && Uri.TryCreate(request.Url, UriKind.Absolute, out Uri requestUri)
+                            && requestUri.AbsolutePath.EndsWith("/errors", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try
+                            {
+                                Console.WriteLine($"SpectreTs: player error POST payload=[{SafeDiagnosticErrorPayload(request.PostData)}]");
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine("SpectreTs: player error POST payload read failed: " + SafeDiagnosticException(ex));
+                            }
+                        }
                     };
 
                     page.RequestFinished += async (_, request) =>
@@ -953,6 +1015,28 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                     {
                         if (init.debug)
                             Console.WriteLine($"SpectreTs: page response {resp.Request.Method} {SafeDiagnosticPath(resp.Url)} status={resp.Status}");
+
+                        if (init.debug
+                            && resp.Request.Method == "POST"
+                            && Uri.TryCreate(resp.Url, UriKind.Absolute, out Uri responseUri)
+                            && responseUri.AbsolutePath.EndsWith("/errors", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string errorContentType = resp.Headers.TryGetValue("content-type", out string errorType)
+                                ? errorType.Split(';')[0]
+                                : "unknown";
+                            string errorBody = null;
+                            try
+                            {
+                                errorBody = await resp.TextAsync().ConfigureAwait(false);
+                            }
+                            catch (Exception ex)
+                            {
+                                Console.WriteLine("SpectreTs: player error response body read failed: " + SafeDiagnosticException(ex));
+                            }
+
+                            Console.WriteLine($"SpectreTs: player error response status={resp.Status} contentType={errorContentType} payload=[{SafeDiagnosticErrorPayload(errorBody)}]");
+                            return;
+                        }
 
                         if (init.debug && IsHlsPlaylistUrl(resp.Url))
                         {
@@ -1055,8 +1139,43 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                             string alternativeSummary = alternativeResponse.Status >= 400
                                                 ? SafeDiagnosticHtmlSummary(alternativeBody)
                                                 : SafeDiagnosticPlaylistSummary(alternativeBody);
+                                            string alternativeHeaders = string.Join(", ", new[] { "via", "www-authenticate", "x-cache", "cf-cache-status", "content-length" }
+                                                .Where(name => alternativeResponse.Headers.ContainsKey(name))
+                                                .Select(name => $"{name}={(alternativeResponse.Headers[name].Length > 100 ? alternativeResponse.Headers[name].Substring(0, 100) : alternativeResponse.Headers[name])}"));
 
-                                            Console.WriteLine($"SpectreTs: HLS alternative probe index={i} host={SafeDiagnosticHost(alternatives[i])} status={alternativeResponse.Status} contentType={alternativeContentType} server={alternativeServer} summary=[{alternativeSummary}]");
+                                            Console.WriteLine($"SpectreTs: HLS alternative probe index={i} host={SafeDiagnosticHost(alternatives[i])} status={alternativeResponse.Status} contentType={alternativeContentType} server={alternativeServer} headers=[{alternativeHeaders}] summary=[{alternativeSummary}]");
+
+                                            // Compare the same signed link with each browser-origin
+                                            // header omitted in turn. This isolates hotlink/header
+                                            // policy without changing playback or logging the URL.
+                                            if (i == 1 && alternativeResponse.Status >= 400)
+                                            {
+                                                foreach (string omittedHeader in new[] { "origin", "referer" })
+                                                {
+                                                    try
+                                                    {
+                                                        var variantHeaders = new Dictionary<string, string>(probeHeaders, StringComparer.OrdinalIgnoreCase);
+                                                        variantHeaders.Remove(omittedHeader);
+                                                        var variantResponse = await page.APIRequest.GetAsync(
+                                                            alternatives[i],
+                                                            new()
+                                                            {
+                                                                Headers = variantHeaders,
+                                                                Timeout = 15000
+                                                            }).ConfigureAwait(false);
+
+                                                        string variantType = variantResponse.Headers.TryGetValue("content-type", out string variantContentType)
+                                                            ? variantContentType.Split(';')[0]
+                                                            : "unknown";
+                                                        Console.WriteLine($"SpectreTs: HLS header variant omitted={omittedHeader} status={variantResponse.Status} contentType={variantType} server={(variantResponse.Headers.TryGetValue("server", out string variantServer) ? variantServer : "unknown")}");
+                                                        await variantResponse.DisposeAsync().ConfigureAwait(false);
+                                                    }
+                                                    catch (Exception variantEx)
+                                                    {
+                                                        Console.WriteLine($"SpectreTs: HLS header variant omitted={omittedHeader} failed={SafeDiagnosticException(variantEx)}");
+                                                    }
+                                                }
+                                            }
                                         }
                                         catch (Exception probeEx)
                                         {
