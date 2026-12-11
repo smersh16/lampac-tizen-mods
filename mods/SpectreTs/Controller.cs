@@ -788,40 +788,81 @@ public class SpectreController : BaseOnlineController<ModuleConf>
             value = Regex.Replace(value, @"(?i)\b(token_movie|token|pnk|pnr|sid)=?[^&\s,;""']*", "$1=[REDACTED]");
             value = Regex.Replace(value, @"[A-Za-z0-9_=-]{100,}", "[long-value-redacted]");
             value = Regex.Replace(value, @"\s+", " ").Trim();
-            return value.Length > 120 ? value.Substring(0, 120) : value;
+            return value.Length > 160 ? value.Substring(0, 160) : value;
+        }
+
+        string normalizedPayload = payload;
+        string formKeys = "none";
+
+        // The player sends /errors as application/x-www-form-urlencoded:
+        // token=...&payload=<url-encoded JSON>. Decode only the payload field;
+        // never log the form's token value.
+        if (!payload.TrimStart().StartsWith("{", StringComparison.Ordinal)
+            && !payload.TrimStart().StartsWith("[", StringComparison.Ordinal))
+        {
+            try
+            {
+                var form = HttpUtility.ParseQueryString(payload);
+                formKeys = string.Join(",", form.AllKeys
+                    .Where(key => !string.IsNullOrWhiteSpace(key))
+                    .Select(key => Regex.Replace(key, @"[^A-Za-z0-9_.-]", "_"))
+                    .Take(20));
+
+                string embeddedPayload = form["payload"];
+                if (!string.IsNullOrWhiteSpace(embeddedPayload))
+                    normalizedPayload = embeddedPayload;
+            }
+            catch
+            {
+                // Keep the original payload for the safe fallback below.
+            }
         }
 
         try
         {
-            var token = JToken.Parse(payload);
+            var token = JToken.Parse(normalizedPayload);
             if (token is JObject obj)
             {
-                string fields = string.Join(", ", obj.Properties()
-                    .Take(32)
-                    .Select(p => $"{p.Name}:{p.Value?.Type}"));
+                string fields = string.Join(", ", obj.DescendantsAndSelf()
+                    .OfType<JProperty>()
+                    .Take(48)
+                    .Select(p => $"{p.Path}:{p.Value?.Type}"));
 
-                var markerNames = new[] { "type", "event", "action", "code", "status", "error", "message", "reason", "description" };
-                string markers = string.Join(", ", obj.Properties()
+                var markerNames = new[]
+                {
+                    "type", "event", "action", "code", "status", "error",
+                    "message", "reason", "description", "name", "category",
+                    "httpstatus", "errorcode", "errormessage"
+                };
+
+                string markers = string.Join(", ", obj.DescendantsAndSelf()
+                    .OfType<JProperty>()
                     .Where(p => markerNames.Contains(p.Name, StringComparer.OrdinalIgnoreCase))
+                    .Take(24)
                     .Select(p =>
                     {
+                        if (string.Equals(p.Name, "token", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(p.Name, "token_movie", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(p.Name, "sid", StringComparison.OrdinalIgnoreCase))
+                            return $"{p.Path}=[REDACTED]";
+
                         if (p.Value?.Type == JTokenType.String)
-                            return $"{p.Name}=[{Redact(p.Value.Value<string>())}]";
+                            return $"{p.Path}=[{Redact(p.Value.Value<string>())}]";
 
                         if (p.Value?.Type is JTokenType.Integer or JTokenType.Float or JTokenType.Boolean)
-                            return $"{p.Name}={p.Value}";
+                            return $"{p.Path}={p.Value}";
 
-                        return $"{p.Name}:{p.Value?.Type}";
+                        return $"{p.Path}:{p.Value?.Type}";
                     }));
 
-                return $"json chars={payload.Length} fields=[{fields}] markers=[{markers}]";
+                return $"formKeys=[{formKeys}] json chars={normalizedPayload.Length} fields=[{fields}] markers=[{markers}]";
             }
 
-            return $"json type={token.Type} chars={payload.Length}";
+            return $"formKeys=[{formKeys}] json type={token.Type} chars={normalizedPayload.Length}";
         }
         catch
         {
-            return $"non-json chars={payload.Length} preview=[{Redact(payload)}]";
+            return $"formKeys=[{formKeys}] non-json chars={normalizedPayload.Length} preview=[{Redact(normalizedPayload)}]";
         }
     }
 
