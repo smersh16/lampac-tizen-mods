@@ -865,7 +865,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                         {
                             sentFrames++;
                             if (sentFrames <= 12)
-                                Console.WriteLine($"SpectreTs: websocket frame sent #{sentFrames} {SafeDiagnosticWsPayload(frame.Text())}");
+                                Console.WriteLine($"SpectreTs: websocket frame sent #{sentFrames} {SafeDiagnosticWsPayload(frame.Text)}");
                             else if (sentFrames == 13)
                                 Console.WriteLine("SpectreTs: websocket sent frame logging limit reached");
                         };
@@ -874,7 +874,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                         {
                             receivedFrames++;
                             if (receivedFrames <= 12)
-                                Console.WriteLine($"SpectreTs: websocket frame received #{receivedFrames} {SafeDiagnosticWsPayload(frame.Text())}");
+                                Console.WriteLine($"SpectreTs: websocket frame received #{receivedFrames} {SafeDiagnosticWsPayload(frame.Text)}");
                             else if (receivedFrames == 13)
                                 Console.WriteLine("SpectreTs: websocket received frame logging limit reached");
                         };
