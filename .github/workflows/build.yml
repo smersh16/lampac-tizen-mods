@@ -1,0 +1,62 @@
+name: build
+
+on:
+  push:
+    branches: [main, spectre-ts]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout modules
+        uses: actions/checkout@v4
+        with:
+          path: module
+
+      - name: Checkout lampac-nextgen
+        uses: actions/checkout@v4
+        with:
+          repository: lampac-nextgen/lampac
+          path: lampac
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check JSON
+        run: |
+          for f in module/repository.yaml; do test -f "$f"; done
+          for f in module/mods/*/manifest.json; do python3 -m json.tool "$f" > /dev/null || exit 1; done
+
+      - name: Build every module
+        run: |
+          set -e
+          fail=0
+          for dir in module/mods/*/; do
+            csproj=$(ls "$dir"*.csproj 2>/dev/null | head -n1)
+            [ -n "$csproj" ] || { echo "::warning::нет .csproj в $dir, пропуск"; continue; }
+            name=$(basename "$csproj" .csproj)
+            dest="lampac/Modules/OnlineRUS/$name"
+            rm -rf "$dest"
+            mkdir -p "$dest"
+            cp -r "$dir". "$dest"/
+            echo "::group::build $name ($dir)"
+            if ! dotnet build "$dest/$name.csproj" -c Release --nologo -v q; then
+              echo "::error::ошибка компиляции $name"
+              fail=1
+            fi
+            echo "::endgroup::"
+          done
+          exit $fail
+
+      - name: Publish stable branch
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          cd module
+          git push origin "$GITHUB_SHA:refs/heads/stable" --force
