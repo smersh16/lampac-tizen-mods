@@ -20,6 +20,7 @@
 | `mods/MirageTs` | Mirage: пересборка в TS поверх кеша Playwright, исправленные `Content-Type` и `Range`, лимит качества для ТВ |
 | `mods/AladinFix` | Aladin: короткие md5-ссылки `/proxy` (ошибка 414) и пересборка в TS для ТВ (те же настройки `remux_*`, раздел `"Aladin"`) |
 | `mods/AniLibertyFix` | AniLiberty: номер сезона по франшизе (верные названия и иконки серий) и без созвучных чужих аниме в выдаче (раздел `"AniLiberty"`, см. [README модуля](mods/AniLibertyFix/README.md)) |
+| `mods/SpectreTs` | Spectre (версия upstream с исправлениями #398) + пересборка в TS для ТВ (настройки `remux_*`, раздел `"Spectre"`) |
 | `docs/INSTALL.md` | Подробная инструкция по установке (Docker) |
 
 ## Быстрый старт
@@ -44,7 +45,7 @@
 **Способ Б. Вручную.**
 
 1. Скопируйте `mods/PhantomTs` и/или `mods/MirageTs` на сервер в `./lampac-docker/mods/`.
-2. Подключите папки в `docker-compose.yaml` и добавьте `"Phantom"` / `"Mirage"` в `SkipModules` в `init.conf`.
+2. Подключите папки в `docker-compose.yaml` и добавьте `"Phantom"` / `"Mirage"` / `"Spectre"` в `SkipModules` в `init.conf`.
 3. Пересоздайте контейнер: `docker compose up -d --force-recreate`.
 
 Подробности, примеры и разбор проблем: [docs/INSTALL.md](docs/INSTALL.md).
