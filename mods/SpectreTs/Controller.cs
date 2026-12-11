@@ -381,12 +381,25 @@ public class SpectreController : BaseOnlineController<ModuleConf>
             Console.WriteLine("streamId: " + streamId);
 
         var result = await goMovie($"{init.linkhost}/?token_movie={token_movie}&token={init.token}", id_file, streamId);
+
+        if (init.debug)
+        {
+            int streamCount = result.streams?.data?.Count ?? 0;
+            bool hasWatch = result.watch != null;
+            bool hasWsUri = !string.IsNullOrEmpty(result.watch?.wsBaseUri);
+            Console.WriteLine($"SpectreTs: goMovie result watch={hasWatch} wsUri={hasWsUri} streams={streamCount}");
+        }
+
         if (result.streams?.data is not { Count: > 0 } || string.IsNullOrEmpty(result.watch?.wsBaseUri))
             return OnError();
 
         bool res = await Service.AddOrUpdate(streamId, result.watch, HttpContext.RequestAborted);
         if (!res)
+        {
+            if (init.debug)
+                Console.WriteLine("SpectreTs: Service.AddOrUpdate returned false");
             return OnError();
+        }
 
         var streams = result.streams;
 
@@ -652,8 +665,13 @@ public class SpectreController : BaseOnlineController<ModuleConf>
     #region goMovie
     async Task<(WatchMux watch, StreamQualityTpl streams)> goMovie(string uri, long id_file, string streamId)
     {
+        bool moviesResponseSeen = false;
+
         try
         {
+            if (init.debug)
+                Console.WriteLine($"SpectreTs: goMovie started id_file={id_file}");
+
             var watch = new WatchMux() { streamId = streamId, proxy = proxy };
 
             var streamquality = new StreamQualityTpl();
@@ -662,7 +680,14 @@ public class SpectreController : BaseOnlineController<ModuleConf>
             {
                 var page = await browser.NewPageAsync(init.plugin, proxy: proxy_data).ConfigureAwait(false);
                 if (page == null)
+                {
+                    if (init.debug)
+                        Console.WriteLine("SpectreTs: Playwright NewPageAsync returned null");
                     return default;
+                }
+
+                if (init.debug)
+                    Console.WriteLine("SpectreTs: Playwright page created");
 
                 page.Response += async (_, resp) =>
                 {
@@ -671,17 +696,39 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                         if (browser.IsCompleted || resp.Request.Method != "POST" || !resp.Url.Contains("/movies/"))
                             return;
 
+                        moviesResponseSeen = true;
+
+                        if (init.debug)
+                            Console.WriteLine($"SpectreTs: POST /movies/ response status={resp.Status}");
+
                         if (resp.Status != 200)
                         {
+                            if (init.debug)
+                                Console.WriteLine($"SpectreTs: /movies/ rejected with HTTP {resp.Status}");
                             browser.SetPageResult(null);
                             return;
                         }
 
                         string json = await resp.TextAsync().ConfigureAwait(false);
+                        if (init.debug)
+                            Console.WriteLine($"SpectreTs: /movies/ body received length={json?.Length ?? 0}");
+
                         var jo = JsonConvert.DeserializeObject<JObject>(json);
+                        if (jo == null)
+                        {
+                            if (init.debug)
+                                Console.WriteLine("SpectreTs: /movies/ JSON deserialized to null");
+                            browser.SetPageResult(null);
+                            return;
+                        }
 
                         string pnr = jo?.Value<string>("pnr");
                         string pnk = jo?.Value<string>("pnk");
+
+                        int hlsSourceCount = jo["hlsSource"]?.Children<JObject>().Count() ?? 0;
+
+                        if (init.debug)
+                            Console.WriteLine($"SpectreTs: /movies/ fields pnr={(!string.IsNullOrEmpty(pnr))} pnk={(!string.IsNullOrEmpty(pnk))} hlsSourceItems={hlsSourceCount}");
 
                         if (!string.IsNullOrEmpty(pnr) && !string.IsNullOrEmpty(pnk))
                         {
@@ -743,10 +790,19 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                                     }
                                 }
                             }
+                            else if (init.debug)
+                            {
+                                Console.WriteLine("SpectreTs: no usable hlsSource item selected");
+                            }
+                        }
+                        else if (init.debug)
+                        {
+                            Console.WriteLine("SpectreTs: /movies/ response is missing pnr or pnk");
                         }
 
                         if (init.debug)
                         {
+                            Console.WriteLine($"SpectreTs: parsed stream qualities={streamquality.data?.Count ?? 0}");
                             Console.WriteLine("\nReferer: " + watch.requestReferer);
                             Console.WriteLine("Origin: " + watch.requestOrigin);
                             Console.WriteLine($"resolution: {watch.resolution} | track_id: {watch.track_id} | pnw: {watch.pnw_sec} | pnc: {watch.pnc?.Length ?? 0}");
@@ -755,8 +811,10 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                         if (!browser.IsCompleted)
                             browser.SetPageResult(null);
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        if (init.debug)
+                            Console.WriteLine("SpectreTs: /movies/ response handler exception: " + ex);
                         if (!browser.IsCompleted)
                             browser.SetPageResult(null);
                     }
@@ -802,18 +860,30 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                             await route.ContinueAsync();
                         }
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        if (init.debug)
+                            Console.WriteLine("SpectreTs: Playwright route handler exception: " + ex);
+                    }
                 });
 
                 PlaywrightBase.GotoAsync(page, "https://kinogo-go.tv/");
 
                 await browser.WaitPageResult(15);
+
+                if (init.debug && !moviesResponseSeen)
+                    Console.WriteLine("SpectreTs: no POST /movies/ response observed before page wait completed");
+
+                if (init.debug && streamquality.data?.Count is not > 0)
+                    Console.WriteLine("SpectreTs: no stream qualities extracted from /movies/ response");
             }
 
             return (watch, streamquality);
         }
-        catch
+        catch (Exception ex)
         {
+            if (init.debug)
+                Console.WriteLine("SpectreTs: goMovie exception: " + ex);
             return default;
         }
     }
