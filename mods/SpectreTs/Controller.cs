@@ -662,6 +662,16 @@ public class SpectreController : BaseOnlineController<ModuleConf>
     }
     #endregion
 
+    static string SafeDiagnosticException(Exception ex)
+    {
+        if (ex == null)
+            return "unknown";
+
+        string message = Regex.Replace(ex.Message ?? "", @"https?://[^\s""']+", "[URL]");
+        message = Regex.Replace(message, @"(?i)\b(token_movie|token|pnk|pnr|sid)=?[^&\s,;]*", "$1=[REDACTED]");
+        return $"{ex.GetType().Name}: {message}";
+    }
+
     #region goMovie
     async Task<(WatchMux watch, StreamQualityTpl streams)> goMovie(string uri, long id_file, string streamId)
     {
@@ -813,7 +823,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                     catch (Exception ex)
                     {
                         if (init.debug)
-                            Console.WriteLine("SpectreTs: /movies/ response handler exception: " + ex);
+                            Console.WriteLine("SpectreTs: /movies/ response handler exception: " + SafeDiagnosticException(ex));
                         if (!browser.IsCompleted)
                             browser.SetPageResult(null);
                     }
@@ -862,7 +872,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
                     catch (Exception ex)
                     {
                         if (init.debug)
-                            Console.WriteLine("SpectreTs: Playwright route handler exception: " + ex);
+                            Console.WriteLine("SpectreTs: Playwright route handler exception: " + SafeDiagnosticException(ex));
                     }
                 });
 
@@ -882,7 +892,7 @@ public class SpectreController : BaseOnlineController<ModuleConf>
         catch (Exception ex)
         {
             if (init.debug)
-                Console.WriteLine("SpectreTs: goMovie exception: " + ex);
+                Console.WriteLine("SpectreTs: goMovie exception: " + SafeDiagnosticException(ex));
             return default;
         }
     }
