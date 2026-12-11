@@ -749,13 +749,13 @@ public class SpectreController : BaseOnlineController<ModuleConf>
 
         string title = Regex.Match(html, @"(?is)<title[^>]*>(.*?)</title>").Groups[1].Value;
         title = HttpUtility.HtmlDecode(Regex.Replace(title, @"<[^>]+>", " "));
-        title = Regex.Replace(title, @"\\s+", " ").Trim();
+        title = Regex.Replace(title, @"\s+", " ").Trim();
 
-        string text = Regex.Replace(html, @"(?is)<(script|style|noscript)\\b[^>]*>.*?</\\1>", " ");
+        string text = Regex.Replace(html, @"(?is)<(script|style|noscript)\b[^>]*>.*?</\1>", " ");
         text = Regex.Replace(text, @"<[^>]+>", " ");
         text = HttpUtility.HtmlDecode(text);
-        text = Regex.Replace(text, @"\\s+", " ").Trim();
-        text = Regex.Replace(text, @"https?://[^\\s""'<>]+", "[URL]");
+        text = Regex.Replace(text, @"\s+", " ").Trim();
+        text = Regex.Replace(text, @"https?://[^\s""'<>]+", "[URL]");
         text = Regex.Replace(text, @"[A-Za-z0-9_=-]{100,}", "[long-value-redacted]");
 
         if (title.Length > 120)
