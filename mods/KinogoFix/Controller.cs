@@ -130,6 +130,8 @@ public partial class KinogoController : BaseOnlineController
                 }, proxy: proxy_data);
             }
 
+            Console.WriteLine($"Kinogo embed: page={targetHref} iframe={iframeUri?.Split('?')[0] ?? "null"}");
+
             if (iframeUri == null)
                 return e.Fail("iframeUri", refresh_proxy: true);
 

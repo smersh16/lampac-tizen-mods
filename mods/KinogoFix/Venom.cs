@@ -45,6 +45,8 @@ public partial class KinogoController
                 }, headers: headers, proxy_data);
             }
 
+            Console.WriteLine($"Kinogo venom: url={embedUrl} movie={result?.movie != null} seasons={result?.serial?.Length ?? 0}");
+
             if (result == null)
                 return e.Fail("venom", refresh_proxy: true);
 
@@ -59,6 +61,8 @@ public partial class KinogoController
 
     static VenomEmbed ParseVenom(ReadOnlySpan<char> content)
     {
+        Console.WriteLine($"Kinogo venom: html={content.Length} makePlayer={content.Contains("makePlayer({", StringComparison.Ordinal)} seasons={content.Contains("seasons:", StringComparison.Ordinal)} hls={content.Contains("hls:", StringComparison.Ordinal)}");
+
         try
         {
             if (content.Contains("seasons:", StringComparison.Ordinal))
