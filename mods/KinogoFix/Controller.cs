@@ -61,6 +61,8 @@ public partial class KinogoController : BaseOnlineController
                     }, proxy: proxy_data);
                 }
 
+                Console.WriteLine($"Kinogo search: url={searchUrl} rch={rch?.enable} result={(result == null ? "null" : result.link ?? "no-link")}");
+
                 if (result == null)
                     return e.Fail("search-result", refresh_proxy: true);
 
@@ -547,8 +549,13 @@ public partial class KinogoController : BaseOnlineController
             return null;
 
         var rx = Rx.Matches("<article class=\"card d-flex\">(.*?)</article>", html, 0, RegexOptions.Singleline);
+        Console.WriteLine($"Kinogo search: html={html.Length} cards={rx.Count}");
         if (rx.Count == 0)
+        {
+            var page = html.ToString();
+            Console.WriteLine($"Kinogo search: page={Regex.Match(page, "<title>[^<]*").Value} start={page.Substring(0, Math.Min(page.Length, 300))}");
             return null;
+        }
 
         string link = null;
         int bestMatch = 0;
