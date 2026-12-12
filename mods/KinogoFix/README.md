@@ -5,3 +5,5 @@
 Имя модуля и раздел `init.conf` прежние (`Kinogo`): встроенный модуль нужно отключить, добавив `"Kinogo"` в `BaseModule.SkipModules`. Нужен Playwright.
 
 Адрес сайта по умолчанию: `https://kinogo-fun.tv` (в оригинале `https://kinogo.luxury`).
+
+Качество в плеере Venom: на ТВ (Tizen/SmartTV по `User-Agent`) `hls` H.264 до 720p, на остальных устройствах `dash` VP9 до 1080p.

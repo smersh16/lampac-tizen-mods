@@ -93,11 +93,12 @@ public partial class KinogoController
             var movie = new VenomMovie()
             {
                 hls = Rx.Match(rx[1].Span, "hls: +\"(https?://[^\"]+\\.m3u[^\"]+)\""),
-                dash = Rx.Match(rx[1].Span, "dasha?: +\"(https?://[^\"]+\\.mp[^\"]+)\""),
+                dash = Rx.Match(rx[1].Span, "dash: +\"(https?://[^\"]+\\.mp[^\"]+)\""),
+                dasha = Rx.Match(rx[1].Span, "dasha: +\"(https?://[^\"]+\\.mp[^\"]+)\""),
                 voicename = Rx.Match(rx[1].Span, "audio: +\\{\"names\":\\[([^\\]]+)\\]")?.Replace("\"", "").Replace(",", ", ")
             };
 
-            if (string.IsNullOrEmpty(movie.hls) && string.IsNullOrEmpty(movie.dash))
+            if (string.IsNullOrEmpty(movie.hls) && string.IsNullOrEmpty(movie.dash) && string.IsNullOrEmpty(movie.dasha))
                 return null;
 
             var cc = Rx.Slice(rx[1].Span, "cc:", "\n");
@@ -125,6 +126,11 @@ public partial class KinogoController
 
         string StreamLink(string url) => HostStreamProxy(url.Replace("\\u0026", "&"), headers: headers);
 
+        // ТВ: H.264 hls (до 720p). Остальным dash (VP9, до 1080p). dasha (AV1) только если нет другого
+        bool tv = Regex.IsMatch(Request.Headers["User-Agent"].ToString(), "Tizen|SMART-TV|SmartTV", RegexOptions.IgnoreCase);
+        string Pick(string hls, string dash, string dasha)
+            => tv ? (hls ?? dash ?? dasha) : (dash ?? hls ?? dasha);
+
         SubtitleTpl Subtitles(VenomCc[] cc)
         {
             var tpl = new SubtitleTpl();
@@ -139,7 +145,7 @@ public partial class KinogoController
         if (md.movie != null)
         {
             var mtpl = new MovieTpl(title, original_title);
-            string link = StreamLink(md.movie.hls ?? md.movie.dash);
+            string link = StreamLink(Pick(md.movie.hls, md.movie.dash, md.movie.dasha));
 
             mtpl.Append(
                 string.IsNullOrEmpty(md.movie.voicename) ? "По умолчанию" : md.movie.voicename,
@@ -177,7 +183,7 @@ public partial class KinogoController
 
         foreach (var episode in episodes)
         {
-            string stream = episode.hls ?? episode.dasha ?? episode.dash;
+            string stream = Pick(episode.hls, episode.dash, episode.dasha);
             if (string.IsNullOrEmpty(stream) || string.IsNullOrEmpty(episode.episode))
                 continue;
 
@@ -212,6 +218,8 @@ public class VenomMovie
     public string hls { get; set; }
 
     public string dash { get; set; }
+
+    public string dasha { get; set; }
 
     public string voicename { get; set; }
 
