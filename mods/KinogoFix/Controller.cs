@@ -23,7 +23,7 @@ using System.Web;
 
 namespace Kinogo;
 
-public class KinogoController : BaseOnlineController
+public partial class KinogoController : BaseOnlineController
 {
     public KinogoController() : base(ModInit.conf) { }
 
@@ -88,6 +88,14 @@ public class KinogoController : BaseOnlineController
         var embed = await GetEmbed(href);
         if (!embed.IsSuccess)
             return OnError(embed.ErrorMsg);
+
+        if (IsVenom(embed.Value))
+        {
+            var venom = await GetVenom(href, embed.Value);
+            return ContentTpl(venom,
+                () => BuildVenom(venom.Value, embed.Value, title, original_title, year, s, rjson, href)
+            );
+        }
 
         var cache = await GetPlaylist(href, embed.Value);
         return ContentTpl(cache,
@@ -538,7 +546,7 @@ public class KinogoController : BaseOnlineController
         if (html.IsEmpty)
             return null;
 
-        var rx = Rx.Matches("<div id=\"[0-9]+\" class=\"shortstory\">(.*?)<div class=\"shortstory__meta\">", html, 0, RegexOptions.Singleline);
+        var rx = Rx.Matches("<article class=\"card d-flex\">(.*?)</article>", html, 0, RegexOptions.Singleline);
         if (rx.Count == 0)
             return null;
 
@@ -554,14 +562,14 @@ public class KinogoController : BaseOnlineController
             if (string.IsNullOrEmpty(href))
                 continue;
 
-            string name = row.Match("<h2>([^<]+)</h2>");
+            string name = row.Match("<h2[^>]*><a[^>]*>([^<]+)</a>");
             if (string.IsNullOrEmpty(name))
                 continue;
             name = HttpUtility.HtmlDecode(name);
 
-            string blockYear = row.Match("Год выпуска:</b><a[^>]*>([0-9]{4})");
+            string blockYear = row.Match("Год выпуска:</span>\\s*([0-9]{4})");
 
-            string img = row.Match("<img\\s+data-src=\"([^\"]+)\"");
+            string img = row.Match("<img\\s+src=\"([^\"]+)\"");
             if (!string.IsNullOrEmpty(img))
                 img = ModInit.conf.host + img;
 

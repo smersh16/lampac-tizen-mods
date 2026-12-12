@@ -55,7 +55,7 @@ public class ModInit : IModuleLoaded, IModuleOnline, IModuleOnlineSpider
 
     void updateConf()
     {
-        conf = ModuleInvoke.Init("Kinogo", new OnlinesSettings("Kinogo", "https://kinogo.luxury")
+        conf = ModuleInvoke.Init("Kinogo", new OnlinesSettings("Kinogo", "https://kinogo-fun.tv")
         {
             displayindex = 530,
             rch_access = "apk",

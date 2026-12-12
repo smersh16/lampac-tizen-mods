@@ -20,7 +20,7 @@
 | `mods/MirageTs` | Mirage: пересборка в TS поверх кеша Playwright, исправленные `Content-Type` и `Range`, лимит качества для ТВ |
 | `mods/AladinFix` | Aladin: короткие md5-ссылки `/proxy` (ошибка 414) и пересборка в TS для ТВ (те же настройки `remux_*`, раздел `"Aladin"`) |
 | `mods/AniLibertyFix` | AniLiberty: номер сезона по франшизе (верные названия и иконки серий) и без созвучных чужих аниме в выдаче (раздел `"AniLiberty"`, см. [README модуля](mods/AniLibertyFix/README.md)) |
-| `mods/KinogoFix` | Kinogo: копия оригинального модуля без изменений (раздел `"Kinogo"`, см. [README модуля](mods/KinogoFix/README.md)) |
+| `mods/KinogoFix` | Kinogo: копия оригинального модуля с новым адресом сайта (раздел `"Kinogo"`, см. [README модуля](mods/KinogoFix/README.md)) |
 | `docs/INSTALL.md` | Подробная инструкция по установке (Docker) |
 
 ## Быстрый старт
