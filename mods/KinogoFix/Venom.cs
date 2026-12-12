@@ -39,10 +39,18 @@ public partial class KinogoController
             }
             else
             {
-                await PlaywrightHttp.GetSpan(init.plugin, init.cors(embedUrl), html =>
+                await httpHydra.GetSpan(embedUrl, html =>
                 {
                     result = ParseVenom(html);
-                }, headers: headers, proxy_data);
+                }, addheaders: HeadersModel.Init("referer", $"{init.host}/{href}"));
+
+                if (result == null)
+                {
+                    await PlaywrightHttp.GetSpan(init.plugin, init.cors(embedUrl), html =>
+                    {
+                        result = ParseVenom(html);
+                    }, headers: headers, proxy_data);
+                }
             }
 
             Console.WriteLine($"Kinogo venom: url={embedUrl} movie={result?.movie != null} seasons={result?.serial?.Length ?? 0}");

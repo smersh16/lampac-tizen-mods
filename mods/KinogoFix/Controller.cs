@@ -124,10 +124,19 @@ public partial class KinogoController : BaseOnlineController
             }
             else
             {
-                await PlaywrightHttp.GetSpan(init.plugin, init.cors(targetHref), html =>
+                // Обычный HTTP-запрос: через Playwright страница фильма не отдаёт iframe
+                await httpHydra.GetSpan(targetHref, html =>
                 {
                     iframeUri = Rx.Match(html, "<iframe [^>]+data-src=\"([^\"]+)\"");
-                }, proxy: proxy_data);
+                });
+
+                if (iframeUri == null)
+                {
+                    await PlaywrightHttp.GetSpan(init.plugin, init.cors(targetHref), html =>
+                    {
+                        iframeUri = Rx.Match(html, "<iframe [^>]+data-src=\"([^\"]+)\"");
+                    }, proxy: proxy_data);
+                }
             }
 
             Console.WriteLine($"Kinogo embed: page={targetHref} iframe={iframeUri?.Split('?')[0] ?? "null"}");
