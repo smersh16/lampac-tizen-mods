@@ -2,6 +2,7 @@ using Shared.Models;
 using Shared.Models.Base;
 using Shared.Models.Templates;
 using Shared.PlaywrightCore;
+using Shared.Services.HTTP;
 using Shared.Services.RxEnumerate;
 using System;
 using System.Collections.Generic;
