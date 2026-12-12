@@ -105,12 +105,6 @@ public partial class KinogoController : BaseOnlineController
         );
     }
 
-    static void LogPage(string source, ReadOnlySpan<char> html)
-    {
-        var page = html.ToString();
-        Console.WriteLine($"Kinogo page: {source} html={page.Length} iframe={page.Contains("<iframe")} datasrc={page.Contains("data-src=\"//api.")} {Regex.Match(page, "<title>[^<]*").Value}");
-    }
-
     async Task<CacheResult<string>> GetEmbed(string href)
     {
         #region embed
@@ -125,26 +119,15 @@ public partial class KinogoController : BaseOnlineController
             {
                 await rch.GetSpan(init.cors(targetHref), html =>
                 {
-                    iframeUri = Rx.Match(html, "<iframe [^>]+data-src=\"([^\"]+)\"");
+                    iframeUri = Rx.Match(html, "<iframe [^>]*?data-src=\"([^\"]+)\"");
                 });
             }
             else
             {
-                // Обычный HTTP-запрос: через Playwright страница фильма не отдаёт iframe
-                await httpHydra.GetSpan(targetHref, html =>
+                await PlaywrightHttp.GetSpan(init.plugin, init.cors(targetHref), html =>
                 {
-                    LogPage("http", html);
-                    iframeUri = Rx.Match(html, "<iframe [^>]+data-src=\"([^\"]+)\"");
-                }, statusCodeOK: false);
-
-                if (iframeUri == null)
-                {
-                    await PlaywrightHttp.GetSpan(init.plugin, init.cors(targetHref), html =>
-                    {
-                        LogPage("playwright", html);
-                        iframeUri = Rx.Match(html, "<iframe [^>]+data-src=\"([^\"]+)\"");
-                    }, proxy: proxy_data);
-                }
+                    iframeUri = Rx.Match(html, "<iframe [^>]*?data-src=\"([^\"]+)\"");
+                }, proxy: proxy_data);
             }
 
             Console.WriteLine($"Kinogo embed: page={targetHref} iframe={iframeUri?.Split('?')[0] ?? "null"}");
