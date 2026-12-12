@@ -126,10 +126,8 @@ public partial class KinogoController
 
         string StreamLink(string url) => HostStreamProxy(url.Replace("\\u0026", "&"), headers: headers);
 
-        // ТВ: H.264 hls (до 720p). Остальным dash (VP9, до 1080p). dasha (AV1) только если нет другого
-        bool tv = Regex.IsMatch(Request.Headers["User-Agent"].ToString(), "Tizen|SMART-TV|SmartTV", RegexOptions.IgnoreCase);
-        string Pick(string hls, string dash, string dasha)
-            => tv ? (hls ?? dash ?? dasha) : (dash ?? hls ?? dasha);
+        // dash (VP9, до 1080p) всем, включая ТВ (пробный вариант). dasha (AV1) только если нет другого
+        string Pick(string hls, string dash, string dasha) => dash ?? hls ?? dasha;
 
         SubtitleTpl Subtitles(VenomCc[] cc)
         {

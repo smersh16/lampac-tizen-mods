@@ -6,4 +6,4 @@
 
 Адрес сайта по умолчанию: `https://kinogo-fun.tv` (в оригинале `https://kinogo.luxury`).
 
-Качество в плеере Venom: на ТВ (Tizen/SmartTV по `User-Agent`) `hls` H.264 до 720p, на остальных устройствах `dash` VP9 до 1080p.
+Качество в плеере Venom: всем устройствам `dash` VP9 до 1080p (на Tizen пробный вариант, не проверен).
