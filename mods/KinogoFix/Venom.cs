@@ -126,8 +126,8 @@ public partial class KinogoController
 
         string StreamLink(string url) => HostStreamProxy(url.Replace("\\u0026", "&"), headers: headers);
 
-        // dash (VP9, до 1080p) всем, включая ТВ (пробный вариант). dasha (AV1) только если нет другого
-        string Pick(string hls, string dash, string dasha) => dash ?? hls ?? dasha;
+        // hls (H.264, до 720p): дорожки помечены стандартно (ru, en). dash только если нет hls
+        string Pick(string hls, string dash, string dasha) => hls ?? dash ?? dasha;
 
         SubtitleTpl Subtitles(VenomCc[] cc)
         {
