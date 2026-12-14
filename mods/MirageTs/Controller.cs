@@ -746,7 +746,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
             await httpHydra.GetSpan(uri, safety: true, addheaders: HeadersModel.Init(
                 ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"),
-                ("referer", "https://kinogo-go.tv/"),
+                ("referer", "https://kinogo-fun.tv/"),
                 ("sec-fetch-dest", "iframe"),
                 ("sec-fetch-mode", "navigate"),
                 ("sec-fetch-site", "cross-site"),
@@ -802,7 +802,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 try
                 {
-                    if (route.Request.Url.Contains("kinogo-go.tv"))
+                    if (route.Request.Url.Contains("kinogo-fun.tv"))
                     {
                         await route.FulfillAsync(new RouteFulfillOptions
                         {
@@ -946,7 +946,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 }
             };
 
-            PlaywrightBase.GotoAsync(page, "https://kinogo-go.tv/");
+            PlaywrightBase.GotoAsync(page, "https://kinogo-fun.tv/");
 
             if (await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)))
                 return $"{host}/lite/mirage/trans/master.m3u8";
