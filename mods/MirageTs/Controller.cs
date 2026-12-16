@@ -1029,7 +1029,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         await route.ContinueAsync();
                     }
                 }
-                catch { }
+                catch (Exception ex) { DiagException("route", ex); }
             });
 
             TaskCompletionSource<bool> tcsPageResponse = new();
@@ -1054,7 +1054,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                                 ");
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { DiagException("player-pause", ex); }
 
                     if (init.debug && (e.Url.Contains("datavex") || e.Url.Contains("kinogo-fun") || e.Url.Contains(".m3u8") || e.Url.Contains(".mpd") || e.Url.Contains(".ts") || e.Url.Contains(".mp4") || e.Url.Contains(".m4s")))
                     {
