@@ -30,6 +30,26 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static (string hls, long id_file, string token_movie, int lastseek, DateTime lastreq) curenthsl = new();
     static object locker = new();
 
+    void Diag(string stage, string message)
+    {
+        if (init?.debug != true) return;
+        Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][{HttpContext?.TraceIdentifier}][{stage}] {message}");
+    }
+
+    void DiagException(string stage, Exception ex)
+    {
+        if (init?.debug != true || ex == null) return;
+        string message = Regex.Replace(ex.Message ?? string.Empty, @"https?://[^\\s""'<>]+", m => SafeEndpoint(m.Value));
+        Diag(stage, $"exception={ex.GetType().Name}; message={message}");
+    }
+
+    static string SafeEndpoint(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        try { var uri = new Uri(value); return $"{uri.Scheme}://{uri.Host}{uri.AbsolutePath}"; }
+        catch { int q = value.IndexOfAny(new[] { '?', '#' }); return q >= 0 ? value.Substring(0, q) : value; }
+    }
+
     // качество (2160 или нет), с которым открыт текущий плеер; hls текущего плеера в режиме fMP4; имя init-сегмента
     static bool curentUhd;
     static bool tsFmp4;
@@ -78,13 +98,17 @@ public class MirageController : BaseOnlineController<ModuleConf>
         if (await IsRequestBlocked(rch: false))
             return badInitMsg;
 
+        Diag("index", $"start; kp={kinopoisk_id}; imdb_present={!string.IsNullOrEmpty(imdb_id)}; year={year}; serial={serial}");
         var result = await search(orid, imdb_id, kinopoisk_id, title, serial, original_language, year);
+        Diag("index", $"search result; category={result.category_id}; data_present={result.data != null}; refresh_proxy={result.refresh_proxy}");
         if (result.category_id == 0 || result.data == null)
             return OnError();
 
         JToken data = result.data;
         string tokenMovie = data["token_movie"] != null ? data.Value<string>("token_movie") : null;
+        Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}");
         var frame = await iframe(tokenMovie);
+        Diag("index", $"iframe result; success={frame.all != null}; active_present={frame.active != null}");
         if (frame.all == null)
             return OnError();
 
@@ -389,7 +413,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
         if (await IsRequestBlocked(rch: false))
             return badInitMsg;
 
+        Diag("video", $"start; id_file={id_file}; play={play}; ts_override={ts ?? "default"}");
         bool useTs = UseTs(ts) && await MirageRemux.IsAvailable(init.ffmpeg);
+        Diag("video", $"profile; remux_ts={useTs}; uhd={init.m4s && !(useTs && init.remux_maxq > 0 && init.remux_maxq < 2160)}; remux_maxq={init.remux_maxq}");
 
         // для ТВ с ремаксом просим у плеера не выше 1080p (2160p — AV1, ТВ его не декодирует)
         bool uhd = init.m4s && !(useTs && init.remux_maxq > 0 && init.remux_maxq < 2160);
@@ -403,12 +429,16 @@ public class MirageController : BaseOnlineController<ModuleConf>
         string hls = null;
 
         if (curenthsl.id_file == id_file && curenthsl.token_movie == token_movie && curentUhd == uhd)
+        {
             hls = curenthsl.hls;
+            Diag("video", "reusing cached player session");
+        }
         else
         {
+            Diag("video", "starting Playwright player");
             hls = await goMovie($"{init.linkhost}/?token_movie={token_movie}&token={init.token}", id_file, uhd);
-            if (hls == null)
-                return OnError();
+            if (hls == null) { Diag("video", "failed: player did not capture HLS"); return OnError(); }
+            Diag("video", "player returned HLS");
 
             curenthsl = (hls, id_file, token_movie, 0, DateTime.Now);
             curentUhd = uhd;
@@ -484,7 +514,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
             }
         }
 
-        return System.IO.File.Exists(path) ? path : null;
+        bool exists = System.IO.File.Exists(path);
+        Diag("cache", $"wait file={fileName}; exists={exists}; elapsed_ms={sw.ElapsedMilliseconds}; bytes={(exists ? new FileInfo(path).Length : 0)}");
+        return exists ? path : null;
     }
 
     /// <summary>Файл мог быть ещё открыт на запись Playwright — повторяем чтение.</summary>
@@ -739,10 +771,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
             return default;
 
         string memKey = $"mirage:iframe:{token_movie}";
+        Diag("iframe", $"start; token_movie_present={!string.IsNullOrEmpty(token_movie)}");
         if (!hybridCache.TryGetValue(memKey, out (JToken all, JToken active) cache))
         {
             string json = null;
             string uri = $"{init.linkhost}/?token_movie={token_movie}&token={init.token}";
+            var requestStarted = Stopwatch.StartNew();
+            Diag("iframe", $"request endpoint={SafeEndpoint(uri)}");
 
             await httpHydra.GetSpan(uri, safety: true, addheaders: HeadersModel.Init(
                 ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"),
@@ -757,8 +792,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 json = Rx.Match(html, "fileList = JSON.parse\\('([^\n\r]+)'\\);");
             });
 
-            if (string.IsNullOrEmpty(json))
-                return default;
+            Diag("iframe", $"response; elapsed_ms={requestStarted.ElapsedMilliseconds}; fileList_found={!string.IsNullOrEmpty(json)}");
+            if (string.IsNullOrEmpty(json)) { Diag("iframe", "fileList not found"); return default; }
 
             try
             {
@@ -769,10 +804,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 cache = (root["all"], root["active"]);
 
                 hybridCache.Set(memKey, cache, cacheTime(40));
+                Diag("iframe", $"parsed; all_type={cache.all?.Type}; active_present={cache.active != null}");
             }
             catch { return default; }
         }
 
+        else Diag("iframe", "cache hit");
         return cache;
     }
     #endregion
@@ -798,8 +835,10 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
         try
         {
+            Diag("datavex-probe", $"start; embed_id={id}");
             var browser = new PlaywrightBrowser();
             probePage = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
+            Diag("datavex-probe", $"page_created={probePage != null}");
             if (probePage == null)
                 return StatusCode(503);
 
@@ -821,6 +860,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
                         contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
 
+                    Diag("datavex-probe", $"response; host={uri.Host}; media={mediaLike}; status={response.Status}; content_type={contentType}");
                     if (mediaLike)
                     {
                         lock (responses)
@@ -845,12 +885,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
             };
 
             PlaywrightBase.GotoAsync(probePage, $"https://api.datavex.ws/embed/movie/{id}");
+            Diag("datavex-probe", "collecting network responses for 15 seconds");
             await Task.Delay(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
 
             JArray result;
             lock (responses)
                 result = new JArray(responses);
 
+            Diag("datavex-probe", $"completed; media_responses={result.Count}");
             return Content(new JObject
             {
                 ["embed_id"] = id,
@@ -858,8 +900,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 ["note"] = "Диагностика фиксирует только метаданные ответов; URL и токены не сохраняются."
             }.ToString(Formatting.None), "application/json");
         }
-        catch
+        catch (Exception ex)
         {
+            DiagException("datavex-probe", ex);
             return StatusCode(502);
         }
         finally
@@ -875,6 +918,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
     #region goMovie
     async Task<string> goMovie(string uri, long id_file, bool uhd)
     {
+        var movieStarted = Stopwatch.StartNew();
+        Diag("player", $"start; id_file={id_file}; uhd={uhd}; endpoint={SafeEndpoint(uri)}");
         try
         {
             var browser = new PlaywrightBrowser();
@@ -890,13 +935,16 @@ public class MirageController : BaseOnlineController<ModuleConf>
             catch { }
 
             page = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
-            if (page == null)
-                return default;
+            if (page == null) { Diag("player", "page creation failed"); return default; }
+            Diag("player", "page created");
 
             await page.RouteAsync("**/*", async route =>
             {
                 try
                 {
+                    if (init.debug && (route.Request.Url.Contains("datavex") || route.Request.Url.Contains("kinogo-fun") || route.Request.Url.Contains("/movies/")))
+                        Diag("route", $"{route.Request.Method} {SafeEndpoint(route.Request.Url)} resource={route.Request.ResourceType}");
+
                     if (route.Request.Url.Contains("kinogo-fun.tv"))
                     {
                         await route.FulfillAsync(new RouteFulfillOptions
@@ -1008,6 +1056,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     }
                     catch { }
 
+                    if (init.debug && (e.Url.Contains("datavex") || e.Url.Contains("kinogo-fun") || e.Url.Contains(".m3u8") || e.Url.Contains(".mpd") || e.Url.Contains(".ts") || e.Url.Contains(".mp4") || e.Url.Contains(".m4s")))
+                    {
+                        string ct = e.Headers.TryGetValue("content-type", out var responseType) ? responseType : string.Empty;
+                        Diag("network", $"{e.Request.Method} {SafeEndpoint(e.Url)}; status={e.Status}; resource={e.Request.ResourceType}; content_type={ct}");
+                    }
+
                     if (e.Url.Contains(".m3u8") ||
                         e.Url.Contains(".ts") ||
                         e.Url.Contains(".mp4") ||
@@ -1016,7 +1070,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         try
                         {
                             var file = await e.BodyAsync();
-                            System.IO.File.WriteAllBytes($"cache/mirage/{Path.GetFileName(e.Url)}", file);
+                            string cacheName = Path.GetFileName(new Uri(e.Url).AbsolutePath);
+                            System.IO.File.WriteAllBytes($"cache/mirage/{cacheName}", file);
+                            Diag("network-cache", $"saved; file={cacheName}; bytes={file.Length}");
                         }
                         catch { }
 
@@ -1044,18 +1100,20 @@ public class MirageController : BaseOnlineController<ModuleConf>
             PlaywrightBase.GotoAsync(page, "https://kinogo-fun.tv/");
 
             if (await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)))
+            {
+                Diag("player", $"first media response captured; elapsed_ms={movieStarted.ElapsedMilliseconds}");
                 return $"{host}/lite/mirage/trans/master.m3u8";
+            }
             else
             {
                 await page.CloseAsync();
                 return default;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            if (page != null)
-                await page.CloseAsync();
-
+            DiagException("player", ex);
+            if (page != null) await page.CloseAsync();
             return default;
         }
     }
