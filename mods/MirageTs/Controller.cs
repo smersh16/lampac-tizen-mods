@@ -844,7 +844,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 catch { }
             };
 
-            await PlaywrightBase.GotoAsync(probePage, $"https://api.datavex.ws/embed/movie/{id}").ConfigureAwait(false);
+            PlaywrightBase.GotoAsync(probePage, $"https://api.datavex.ws/embed/movie/{id}");
             await Task.Delay(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
 
             JArray result;
