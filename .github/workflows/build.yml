@@ -2,15 +2,17 @@ name: build
 
 on:
   push:
-    branches: [main, spectre-ts]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   compile:
+    # PR из веток этого же репозитория уже собран по push
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Checkout modules
@@ -31,7 +33,6 @@ jobs:
 
       - name: Check JSON
         run: |
-          for f in module/repository.yaml; do test -f "$f"; done
           for f in module/mods/*/manifest.json; do python3 -m json.tool "$f" > /dev/null || exit 1; done
 
       - name: Build every module
@@ -54,9 +55,3 @@ jobs:
             echo "::endgroup::"
           done
           exit $fail
-
-      - name: Publish stable branch
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        run: |
-          cd module
-          git push origin "$GITHUB_SHA:refs/heads/stable" --force
