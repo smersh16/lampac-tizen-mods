@@ -777,6 +777,101 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
     #endregion
 
+    #region Datavex probe
+    /// <summary>
+    /// Диагностическая проверка живого Datavex embed. Доступна только при включённом Mirage.debug.
+    /// Возвращает метаданные ответов без подписанных URL и query-параметров.
+    /// </summary>
+    [HttpGet]
+    [AllowAnonymous]
+    [Route("lite/mirage/datavex/probe")]
+    async public Task<ActionResult> DatavexProbe(long id)
+    {
+        if (!init.debug || id <= 0)
+            return NotFound();
+
+        if (await IsRequestBlocked(rch: false))
+            return badInitMsg;
+
+        var responses = new List<JObject>();
+        IPage probePage = null;
+
+        try
+        {
+            var browser = new PlaywrightBrowser();
+            probePage = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
+            if (probePage == null)
+                return StatusCode(503);
+
+            probePage.Response += (sender, response) =>
+            {
+                try
+                {
+                    var uri = new Uri(response.Url);
+                    string contentType = response.Headers.TryGetValue("content-type", out var ct) ? ct : string.Empty;
+                    string path = uri.AbsolutePath.ToLowerInvariant();
+                    bool mediaLike =
+                        path.EndsWith(".m3u8") ||
+                        path.EndsWith(".mpd") ||
+                        path.EndsWith(".m4s") ||
+                        path.EndsWith(".ts") ||
+                        path.EndsWith(".mp4") ||
+                        contentType.Contains("mpegurl", StringComparison.OrdinalIgnoreCase) ||
+                        contentType.Contains("dash+xml", StringComparison.OrdinalIgnoreCase) ||
+                        contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
+                        contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+
+                    if (mediaLike)
+                    {
+                        lock (responses)
+                        {
+                            responses.Add(new JObject
+                            {
+                                ["host"] = uri.Host,
+                                ["path_type"] = path.EndsWith(".m3u8") ? "hls" :
+                                    path.EndsWith(".mpd") ? "dash" :
+                                    path.EndsWith(".m4s") ? "m4s" :
+                                    path.EndsWith(".ts") ? "ts" :
+                                    path.EndsWith(".mp4") ? "mp4" :
+                                    contentType.Contains("mpegurl", StringComparison.OrdinalIgnoreCase) ? "hls-content-type" :
+                                    contentType.Contains("dash+xml", StringComparison.OrdinalIgnoreCase) ? "dash-content-type" : "media-content-type",
+                                ["content_type"] = contentType,
+                                ["status"] = response.Status
+                            });
+                        }
+                    }
+                }
+                catch { }
+            };
+
+            await PlaywrightBase.GotoAsync(probePage, $"https://api.datavex.ws/embed/movie/{id}").ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+
+            JArray result;
+            lock (responses)
+                result = new JArray(responses);
+
+            return Content(new JObject
+            {
+                ["embed_id"] = id,
+                ["media_responses"] = result,
+                ["note"] = "Диагностика фиксирует только метаданные ответов; URL и токены не сохраняются."
+            }.ToString(Formatting.None), "application/json");
+        }
+        catch
+        {
+            return StatusCode(502);
+        }
+        finally
+        {
+            if (probePage != null)
+            {
+                try { await probePage.CloseAsync().ConfigureAwait(false); } catch { }
+            }
+        }
+    }
+    #endregion
+
     #region goMovie
     async Task<string> goMovie(string uri, long id_file, bool uhd)
     {
