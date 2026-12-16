@@ -39,7 +39,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     void DiagException(string stage, Exception ex)
     {
         if (init?.debug != true || ex == null) return;
-        string message = Regex.Replace(ex.Message ?? string.Empty, @"https?://[^\\s""'<>]+", m => SafeEndpoint(m.Value));
+        string message = Regex.Replace(ex.Message ?? string.Empty, @"https?://[^\s""'<>]+", m => SafeEndpoint(m.Value));
         Diag(stage, $"exception={ex.GetType().Name}; message={message}");
     }
 
