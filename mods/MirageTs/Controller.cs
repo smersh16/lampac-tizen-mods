@@ -1181,7 +1181,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 if (string.IsNullOrWhiteSpace(title) || year == 0)
                     return default;
 
-                root = await httpHydra.Get<JObject>($"{init.apihost}/?token={init.token}&name={HttpUtility.UrlEncode(title)}&list={(serial == 1 ? "serial" : "movie")}", safety: true);
+                string apiUri = $"{init.apihost}/?token={init.token}&name={HttpUtility.UrlEncode(title)}&list={(serial == 1 ? "serial" : "movie")}";
+                var apiTimer = Stopwatch.StartNew();
+                Diag("search-api", $"request; endpoint={SafeEndpoint(apiUri)}");
+                root = await httpHydra.Get<JObject>(apiUri, safety: true);
+                Diag("search-api", $"response; success={root != null}; elapsed_ms={apiTimer.ElapsedMilliseconds}; items={root?["data"]?.Count() ?? 0}");
                 if (root == null)
                     return (true, 0, null);
 
@@ -1207,7 +1211,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
             }
             else
             {
-                root = await httpHydra.Get<JObject>($"{init.apihost}/?token={init.token}&kp={kinopoisk_id}&imdb={imdb_id}&token_movie={token_movie}", safety: true);
+                string apiUri = $"{init.apihost}/?token={init.token}&kp={kinopoisk_id}&imdb={imdb_id}&token_movie={token_movie}";
+                var apiTimer = Stopwatch.StartNew();
+                Diag("search-api", $"request; endpoint={SafeEndpoint(apiUri)}");
+                root = await httpHydra.Get<JObject>(apiUri, safety: true);
+                Diag("search-api", $"response; success={root != null}; elapsed_ms={apiTimer.ElapsedMilliseconds}; data_present={root?["data"] != null}");
                 if (root == null)
                     return (true, 0, null);
 
