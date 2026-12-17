@@ -357,3 +357,79 @@ OPTIONS 204 подтверждает прохождение CORS preflight, но
 - Полные подписанные URL, значения Bearer и accepts-controls в документацию не включались.
 
 **Следствие для проектирования:** не применять один универсальный набор Origin/Referer ко всем типам HLS-ресурсов без дополнительной проверки. Для исследованных запросов поведение init .mp4 отличается от .m4s.
+
+
+## 2026-12-17 — Разбор Datavex cdn.js и разграничение WebSocket-каналов
+
+### Проверенные артефакты
+
+- cdn.js из каталога mirage в smersh16/br: blob SHA 1543480509036f1525b7145440d2e78ce6805be2.
+- Сохранённая HTML-страница 95200.html: blob SHA 1e0f80a7dae8d29efb2d2bdc991b6a3371c8f792.
+- AllPlay bundle source/app.9c1d61e2.js: blob SHA e2bb580ed73d29ae2254d2152f97d7626a7f8b29.
+- Фрагмент WS-клиента source/eP_decoded.js: blob SHA 07b270f702488fde737d0f35b1f05a1d716b8a9b.
+
+### Datavex cdn.js: URL rewrite
+
+Функция преобразования URL работает следующим образом:
+
+1. Скрипт запоминает локальное время загрузки m = Date.now().
+2. При наличии window.unixTime вычисляет смещение g = 1000 * unixTime - m.
+3. Для исходного URL получает t = Date.now() + g, затем часовой bucket n = Math.round(t / 1000 / 60 / 60).
+4. Формирует строку n + "/" + pathname + search.
+5. Кодирует строку через btoa, затем заменяет символы Base64 по таблице подстановки стандартного Base64-алфавита на пользовательский алфавит из исходника.
+6. Полученный путь помещается после /x-en-x/ на исходном origin.
+
+Важное уточнение по декодированному исходнику: O — это self.btoa, а не Date.now. Date.now() вызывается отдельно. Следовательно, /x-en-x/ — кодирование пути/query с часовым компонентом и заменой алфавита; в просмотренной функции это не получение HLS-конфигурации и не механизм обновления AllPlay stream token. Нельзя называть его криптографической подписью: криптографическая стойкость этим кодом не установлена.
+
+### Два WebSocket внутри Datavex cdn.js
+
+Декодирование XOR-строк из cdn.js и сохранённой HTML-конфигурации дало:
+
+- wss://stats.myangular.life/ws?cdn — канал статистики. Клиент отправляет JSON с project: "cdn" и полями событий (hit, status, time, url и др.). Это telemetry, не media transport.
+- Значение R.ws по умолчанию: wss://ws.getzend.digital/px.
+- В сохранённой странице 95200 задан cdn_cfg.ws; после декодирования effective fallback URL для этой страницы: wss://wsr.getzend.digital/px.
+
+Media fallback использует отдельный WebSocket-клиент. Запрос отправляется JSON-объектом с полями url, range, req: "f". Ответ обрабатывается как бинарный пакет: первые два байта содержат код/длину ID, затем ID запроса и payload. Этот канал включается в ветке обработки неуспешного Fetch, при соблюдении условий кода. Наличие адреса в конфигурации не доказывает, что fallback фактически использовался в конкретной пользовательской сессии.
+
+### Идентификация сохранённой страницы Datavex
+
+В HTML 95200.html подтверждены consumerHost = "kinogo-fun.tv", consumerId = 87938, playerBase = "https://js.fprxnet.ws/npm/player-venom@0.3.8/dist/", загрузка cdn.js и player.js, а также cdn_cfg.ws. В этой HTML-странице не найдены hlsSource, pnr или userplay.live.
+
+Это подтверждает, что сохранённая страница 95200 — ветка Datavex/Venom, а не сохранённая конфигурация AllPlay Player 2. Она не доказывает, что embed ID 92642 полностью идентичен 95200; общий consumerId сам по себе не устанавливает идентичность страниц или плеерных сессий.
+
+### Разделение каналов по имеющимся наблюдениям
+
+| WebSocket | Подтверждённое назначение | Статус |
+|---|---|---|
+| s.namy.ws/ws?ref_id=87938 | Venom Player statistics (по Initiator из пользовательского DevTools) | Наблюдался в пользовательской сессии |
+| stats.myangular.life/ws?cdn | Datavex CDN telemetry | Наблюдался; назначение подтверждено кодом cdn.js |
+| wsr.getzend.digital/px | Datavex media fallback в сохранённой HTML-конфигурации | Конфигурирован в HTML 95200; использование в текущей сессии не подтверждено |
+| aport-as.allarknow.online/ws/?sid=...&v=2.1&t=... | Отдельный AllPlay control channel в изученном bundle | Ранее наблюдался пользователем; точная связь с целевой страницей 92642 пока не подтверждена |
+
+### AllPlay bundle: уточнение источника конфигурации и роли WS
+
+В source/app.9c1d61e2.js подтверждено:
+
+- ответ backend-конфигурации передаётся в процедуру инициализации плеера; в объекте конфигурации используются hlsSource, pnr, pnk, pnw и pnc;
+- для HLS loader в конфигурацию внедряются callbacks getStreamToken, waitStreamToken и onInvalidSegment;
+- при подготовке запросов HLS loader получает значение через getStreamToken; если оно отсутствует, используется значение query.token. Для manifest отдельно может добавляться Authorizations: Bearer ...;
+- WS-клиент подключается к URL, заданному конфигурацией (pnr), с параметрами sid, v=2.1, t=Date.now();
+- входящее сообщение type: "config_update" с edge_hash обновляет edge token; при наличии обновляется playlist_hash, а ttl используется для расчёта срока актуальности;
+- это control plane для динамических request-token/edge-параметров. Он не является каналом передачи media bytes.
+
+Таким образом, для изученного AllPlay bundle подтверждается двухчастная модель: конфигурационный ответ предоставляет HLS source URL и параметры сессии; WebSocket обновляет вспомогательные значения авторизации HLS-запросов. Но endpoint/ответ именно целевой Kinogo-fun страницы 92642 ещё не сопоставлен с этим bundle.
+
+### POST /events
+
+В том же AllPlay bundle /events — очередь player telemetry. Состояние очереди включает token/domain/loadId, clientSessionId/clientRequestId, окружение и буфер событий playback. Это не источник hlsSource и не ответ token refresh в изученном коде. Переносить этот вывод на другой плеер можно только после подтверждения, что он использует тот же bundle.
+
+### Следующий шаг
+
+Не повторять уже проведённые проверки HLS quality, Origin/Referer и начальные запросы. Для закрытия главного пробела требуется только точная связь целевого Player 2 на embed 92642 с AllPlay bundle: script URL/filename в Initiator уже наблюдавшегося /ws/ либо соответствующая запись HAR. Если это тот же bundle, далее исследовать фактический конфигурационный response и направление/содержимое WS frames с редактированием секретных значений. Если bundle другой — анализировать именно его.
+
+### Ограничения и безопасность
+
+- Все URL-токены, Bearer, session ID и accepts-controls временные; секретные значения не сохранены.
+- Не доказано фактическое использование Datavex media fallback в пользовательской сессии.
+- Не доказано, что embed 92642 использует AllPlay bundle из smersh16/br.
+- Код MirageTs не менялся; сборка, Range/seek и end-to-end playback не проверялись.
