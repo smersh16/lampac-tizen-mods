@@ -110,3 +110,12 @@
 **Следующий шаг:** получить только Initiator/script URL для AllPlay /ws/ в целевой сессии 92642 (или использовать соответствующую запись HAR), чтобы подтвердить/опровергнуть идентичность bundle. Не повторять уже выполненные HLS и заголовочные эксперименты.
 
 **Код MirageTs:** не изменялся. Сборка и playback tests не запускались.
+
+
+## Дополнение — AllPlay manifest HEAD probe
+
+- В app.9c1d61e2.js декодирован метод loadManifest: он выполняет fetch с method HEAD, credentials same-origin, redirect follow, mode cors.
+- В этом HEAD-запросе Accepts-Controls берётся из reloadManifestQuery.getStreamToken(false) с fallback на reloadManifestQuery.query; Authorizations формируется как Bearer + reloadManifestQuery.guard, если guard задан.
+- Это подтверждает назначение заголовков в отдельной HEAD-проверке, но не доказывает, что они обязательны для всех GET media-запросов.
+- Результаты пользовательских A/B GET-тестов .m4s и init .mp4 не противоречат этому коду.
+- Endpoint получения конфигурационного sample_Response и связь bundle с embed 92642 не установлены; HAR/Initiator для целевой страницы среди сохранённых артефактов не найден.
