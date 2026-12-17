@@ -236,3 +236,42 @@ The next proof needed is a direct association between the target Kinogo-fun Play
 3. if it is a different bundle, inspect that exact script and its response schema instead of assuming protocol identity.
 
 No code change should be made until this association and the target session's required request headers are confirmed.
+
+
+## 2026-12-17 — Проверка Origin/Referer для userplay Media Playlist
+
+### Наблюдение
+
+Пользователь выполнил GET Media Playlist с Windows через `curl.exe`, сохранив заголовки ответа в `headers.txt`, тело — в `playlist.txt`. В успешном запросе передавались:
+
+- `Origin: https://aport-as.allarknow.online`
+- `Referer: https://aport-as.allarknow.online/`
+
+Фактический результат:
+
+- `HTTP/1.1 200 OK`;
+- `Content-Type: application/vnd.apple.mpegurl`;
+- `Content-Length: 63262`;
+- локальный размер `playlist.txt`: 63262 байта;
+- `ETag: "-1-f71e"`;
+- `Cache-Control: max-age=7200`;
+- заголовок `X-VD` в успешном ответе отсутствует;
+- ответ содержит `Access-Control-Allow-Origin: *` и разрешает GET/HEAD/OPTIONS.
+
+До этого GET без явно заданных Origin/Referer вернул `403 Forbidden` с `X-VD: origin_mismatch`. После добавления обоих заголовков запрос вернул 200. Это подтверждает, что данный конкретный запрос проходит при такой паре заголовков, а диагностический отказ origin_mismatch исчезает.
+
+### Границы вывода
+
+- Поскольку Origin и Referer были добавлены одновременно, пока нельзя определить, какой из них необходим отдельно.
+- Не проверено, нужны ли для Media Playlist заголовки `authorizations` (Bearer) и `accepts-controls`; успешный опыт не доказывает их необязательность во всех запросах/ресурсах.
+- Не проверялась привязка opaque URL token к публичному IP клиента.
+- HTTP 200 и совпадение длины файла подтверждают успешную загрузку именно этого Media Playlist, но не end-to-end воспроизведение и не работу MirageTs.
+- `Access-Control-Allow-Origin: *` в ответе не опровергает серверную проверку Origin, проявившуюся через `X-VD: origin_mismatch`.
+
+### Следующий эксперимент
+
+На одном и том же ещё действительном URL выполнить два раздельных GET-запроса, меняя только один заголовок:
+1. Referer без Origin;
+2. Origin без Referer.
+
+Записать HTTP status и `X-VD`. Для дальнейшего исследования использовать свежие URL; не сохранять и не публиковать полные подписанные URL, Bearer или значения `accepts-controls`. После изоляции роли заголовков отдельно спланировать проверку IP: тот же компьютер, тот же действительный URL и те же заголовки, но подтверждённо другой публичный исходящий IP. Если сменить IP невозможно, IP-binding остаётся непроверенным.
