@@ -67,3 +67,15 @@
 - Не установлены обязательность Bearer/`accepts-controls` и зависимость токена от публичного IP.
 - Следующий шаг: раздельные запросы Origin-only и Referer-only на одном действительном URL; затем, если доступна смена публичного IP, контролируемый тест IP-binding.
 
+
+
+## Дополнение — userplay GET media segment и уточнение Origin (2026-12-17)
+
+- Раздельный GET Media Playlist: Origin-only вернул `200 OK`; Referer-only вернул `403 Forbidden` с `X-VD: origin_mismatch`.
+- Для Master Playlist GET с Origin вернул `200 OK`, без Origin — `403` с `X-VD: origin_mismatch`.
+- Следовательно, Origin необходим для успешного GET проверенных Master Playlist и Media Playlist; один Referer его не заменяет. Единственность этого условия для остальных ресурсов не доказана.
+- Получен успешный GET media segment `.m4s`: `200 OK`, `Content-Type: video/mp4`, `Content-Length: 3193956`, `Accept-Ranges: bytes`; в запросе присутствовали Origin, Referer, Bearer (`authorizations`) и `accepts-controls`.
+- OPTIONS preflight для сегмента вернул `204 No Content` и разрешал GET с `accepts-controls,authorizations`. Это только CORS preflight, не media GET.
+- Обязательность Bearer и `accepts-controls` для GET сегмента не установлена: оба заголовка присутствовали в успешном запросе одновременно.
+- Следующий шаг: контролируемая матрица GET для сегмента с постоянными Origin и Referer и раздельным включением/исключением двух auth headers.
+- IP-binding отложен по решению пользователя. Код MirageTs не менялся; интеграция и end-to-end playback не подтверждены.
