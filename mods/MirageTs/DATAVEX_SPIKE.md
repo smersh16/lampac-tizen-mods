@@ -433,3 +433,32 @@ Media fallback использует отдельный WebSocket-клиент. �
 - Не доказано фактическое использование Datavex media fallback в пользовательской сессии.
 - Не доказано, что embed 92642 использует AllPlay bundle из smersh16/br.
 - Код MirageTs не менялся; сборка, Range/seek и end-to-end playback не проверялись.
+
+
+## 2026-12-17 — Точная семантика заголовков в AllPlay loadManifest
+
+Повторно разобран участок loadManifest в source/app.9c1d61e2.js (blob SHA e2bb580ed73d29ae2254d2152f97d7626a7f8b29). Декодированы имена свойств и строковые константы, используемые в вызовах локального декодера.
+
+В этом конкретном методе клиент выполняет отдельный fetch с параметрами:
+
+- method: HEAD;
+- credentials: same-origin;
+- redirect: follow;
+- mode: cors.
+
+Перед запросом собираются заголовки:
+
+- Accepts-Controls получает результат вызова reloadManifestQuery.getStreamToken(false); если callback не возвращает значение, используется reloadManifestQuery.query.
+- Authorizations получает значение Bearer + reloadManifestQuery.guard, если guard задан.
+
+Таким образом, в изученном AllPlay bundle подтверждено конкретное назначение двух нестандартных заголовков в HEAD-проверке manifest URL: Accepts-Controls связан с результатом getStreamToken(false)/fallback query, а Authorizations — с guard в Bearer-формате.
+
+**Граница вывода:** это код именно метода loadManifest и именно HEAD-запроса. Нельзя автоматически переносить этот набор заголовков на каждый GET master/media playlist, init-сегмент или .m4s. Пользовательские A/B GET-тесты остаются действительными для проверенных URL: на проверенных .m4s и init .mp4 эти заголовки не были обязательны при наличии соответствующего Origin/Referer.
+
+В том же участке при неуспешном ответе HEAD метод возвращает ошибку/URL для fallback-логики; это отдельный probe, не доказательство того, что тело HLS-манифеста загружается этим HEAD.
+
+### Что ещё не установлено
+
+- Не найден HAR или сохранённый Initiator целевой страницы 92642 в доступных артефактах smersh16/br.
+- В сохранённой HTML 95200 используется Datavex/Venom; она не связывает этот AllPlay bundle с целевым Player 2.
+- Найденные в string table AllPlay строки с backend-подобными путями/доменом не привязаны к callsite, поэтому endpoint получения sample_Response не назначается по догадке.
