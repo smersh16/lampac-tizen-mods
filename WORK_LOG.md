@@ -442,3 +442,61 @@ Git verification after the current research write:
 - PROJECT_STATUS.md commit: dfcc0299e44ca290a2f987c8d9eb4e87635bdc5e; blob: b879b54e0043d81fb932b9ab393b2a53dfc2f997.
 - WORK_LOG.md commit containing the research record: 3188af5e8f660f0f21337d82ad10abc9c447c0cd; blob before this hash note: 528a637ddd512f613ef7d411eef57836b685b115.
 - All three files were fetched again after update and the new section was found. Branch HEAD at verification: 3188af5e8f660f0f21337d82ad10abc9c447c0cd. This note creates the next WORK_LOG commit; verify the final HEAD after writing.
+
+
+## 2026-12-18 — Анализ audiochange и синхронизации через AllPlay WebSocket
+
+Цель:
+Установить, куда ведёт событие `audiochange` в AllPlay bundle и связано ли оно напрямую с POST `/bnsi/movies/{id}`.
+
+Выполнено:
+- Повторно проверен приватный исследовательский репозиторий `smersh16/br`; основная ветка `main` на момент анализа: `e51170441c50113be439605aee31547fd153905b`.
+- Повторно загружен `source/app.9c1d61e2.js`; blob SHA `e2bb580ed73d29ae2254d2152f97d7626a7f8b29`.
+- Проверен обработчик `player.on("audiochange")`: он определяет текущую запись в `_wsHlsSource` и передаёт качество и `audioId` в `eL`.
+- Проверен аналогичный `qualitychange` handler: он также использует `eL`.
+- Проверена функция `eL`: она сохраняет текущую пару quality/audioId в состоянии WS-клиента и инициирует/ожидает отправку события через `eb`.
+- Проверена функция `eb`: формирует JSON-сообщение с type, current_time, resolution, track_id, speed, subtitle и ts; при открытом WebSocket отправляет его через `send()`.
+- Сопоставлено с ранее разобранным `translationType1`: выбор перевода/file entry вызывает `bJ(entry.id)`, который отправляет POST на `/bnsi/movies/{id}`. Прямого вызова `bJ` из `audiochange` не обнаружено.
+- Сохранено различие между клиентской WS-синхронизацией выбранного аудио/качества и POST, загружающим конфигурацию файла/перевода.
+
+Изменённые файлы:
+- `mods/MirageTs/DATAVEX_SPIKE.md` — добавлены цепочка audiochange → eL → eb → WebSocket, аналогичный qualitychange и границы доказательств.
+- `PROJECT_STATUS.md` — добавлен подтверждённый WS flow и текущие неизвестные.
+- `WORK_LOG.md` — добавлена эта запись.
+
+Команды и проверки:
+- GitHub API: проверены репозитории `smersh16/br` и `smersh16/lampac-tizen-mods`, ветки `main` и `test/kinogo-fun-datavex`.
+- Перед обновлением прочитаны текущие версии документов и их blob SHA.
+- Исходный JS получен из `smersh16/br` повторно; SHA совпал с ранее исследованным bundle.
+- После последовательной записи требуется повторно прочитать все три документа и проверить итоговый HEAD ветки.
+- Сборка и тесты не запускались: исходный код MirageTs не изменялся.
+
+Фактические результаты:
+- Смена аудио вызывает клиентскую синхронизацию пары quality/audioId по WebSocket.
+- `audiochange` напрямую не вызывает `bJ`/POST `/bnsi/movies/{id}` в исследованном коде.
+- Ранее полученный Call Stack конкретного POST указывает на `translationType1 → bJ`; причина вызова `translationType1` в момент смены аудио всё ещё не установлена.
+
+Обнаруженные проблемы и ограничения:
+- Не декодировано семантическое имя конкретного обфусцированного event type.
+- Серверная обработка WS state message не исследована.
+- Нет runtime сопоставления конкретного пользовательского действия с WS frame и POST initiator.
+
+Принятые решения:
+- Не объединять WS audiochange flow и POST translation/config flow.
+- Не менять MirageTs до отдельного решения об интеграции.
+- Продолжать использовать `smersh16/br` как первичный репозиторий исходных скриптов и артефактов; не запрашивать у пользователя повторно фрагменты, уже доступные в нём.
+- Не сохранять токены, session IDs, подписанные URL и иные временные параметры.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — статическая цепочка audiochange → eL → eb → WebSocket.
+- В ПРОЦЕССЕ — причинная атрибуция конкретного POST, замеченного во время смены аудио.
+- НЕ ВЫПОЛНЕНО — интеграция Kinogo-fun в MirageTs.
+
+Git:
+- Основной репозиторий: `smersh16/lampac-tizen-mods`.
+- Ветка: `test/kinogo-fun-datavex`.
+- SHA коммитов и итоговый HEAD фиксируются после повторной проверки всех документов.
+- В `smersh16/br` изменений не вносилось.
+
+Следующий шаг:
+Если необходимо объяснить конкретный POST при переключении аудио, исследовать причину запуска `translationType1` в этой операции. Не повторять уже подтверждённую цепочку audiochange → WS и не менять MirageTs без согласования.
