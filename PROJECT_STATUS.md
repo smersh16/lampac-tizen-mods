@@ -58,3 +58,12 @@
 - Сборка и playback tests в рамках этого этапа не запускались.
 - Успешное воспроизведение Kinogo-fun через MirageTs не подтверждено.
 - Для коммита `fd9e26aec6b97e80db90a9d4af329e126e058a05` GitHub Actions run `50104882745` (#77) завершился с `success`. Для последующих документационных коммитов отдельный workflow run в выборке не найден.
+
+## Дополнение — userplay Origin/Referer test (2026-12-17)
+
+- Получен `403 Forbidden` с `X-VD: origin_mismatch` при GET без явно заданных Origin/Referer.
+- GET с `Origin: https://aport-as.allarknow.online` и `Referer: https://aport-as.allarknow.online/` вернул `200 OK`; `Content-Type: application/vnd.apple.mpegurl`; `Content-Length` и фактический размер сохранённого файла совпали — 63262 байта.
+- Результат подтверждает успешный GET при совместной передаче Origin и Referer. Не установлено, какой из этих заголовков необходим отдельно.
+- Не установлены обязательность Bearer/`accepts-controls` и зависимость токена от публичного IP.
+- Следующий шаг: раздельные запросы Origin-only и Referer-only на одном действительном URL; затем, если доступна смена публичного IP, контролируемый тест IP-binding.
+
