@@ -561,7 +561,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
         string type = ext switch
         {
             ".m3u8" or ".m3u" => "application/vnd.apple.mpegurl",
-            ".m4s" or ".mp4" => "video/mp4",
+            ".m4s" => "video/iso.segment",
+            ".mp4" => "video/mp4",
             ".ts" => "video/MP2T",
             _ => "application/octet-stream"
         };
