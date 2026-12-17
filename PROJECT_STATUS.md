@@ -79,3 +79,15 @@
 - Обязательность Bearer и `accepts-controls` для GET сегмента не установлена: оба заголовка присутствовали в успешном запросе одновременно.
 - Следующий шаг: контролируемая матрица GET для сегмента с постоянными Origin и Referer и раздельным включением/исключением двух auth headers.
 - IP-binding отложен по решению пользователя. Код MirageTs не менялся; интеграция и end-to-end playback не подтверждены.
+
+
+## Дополнение — userplay init segment и уточнённая матрица заголовков (2026-12-17)
+
+- Init .mp4: шесть контролируемых GET на одном свежем URL. Origin-only вернул 200; Referer-only вернул 403 с X-VD: origin_mismatch.
+- Для init .mp4 запросы с Origin + Referer вернули 200 при всех комбинациях authorizations и accepts-controls, включая отсутствие обоих.
+- Следовательно, в проверенной init-сессии Origin был достаточен; Referer, authorizations и accepts-controls не требовались.
+- Для проверенного .m4s совместные Origin + Referer дали 200, каждый заголовок по отдельности — 403; оба дополнительных auth-заголовка оказались необязательны в серии A/B/C/D.
+- Для Master Playlist и Media Playlist ранее подтверждён Origin-only 200 и отказ без Origin с origin_mismatch (для Media Playlist проверен Referer-only).
+- Выводы ограничены конкретными URL/сессиями. Нельзя считать их универсальной спецификацией CDN.
+- Код MirageTs не изменялся; сборка, Range/seek через прокси и end-to-end playback не проверялись. IP-binding отложен по решению пользователя.
+- Следующий шаг: продолжить установление связи целевого Player 2 с AllPlay bundle/API response; не переходить к реализации только на основании этих header-тестов.
