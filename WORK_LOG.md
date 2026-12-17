@@ -435,3 +435,10 @@
 Статус: ВЫПОЛНЕНО И ПРОВЕРЕНО — статический разбор handler и POST flow. В ПРОЦЕССЕ — причинная атрибуция конкретного запроса при смене аудио. MirageTs integration — НЕ ВЫПОЛНЕНО.
 
 Следующий шаг: получить Initiator/call stack именно для POST, который наблюдается при переключении аудиодорожки, и сопоставить его с известными вызовами bJ или иным handler.
+
+
+Git verification after the current research write:
+- DATAVEX_SPIKE.md commit: 089cfcc5cac48ec4cd65350b19f5e5de1a13087f; blob: 58106984814722bd82ee97568280517f90d5eee6.
+- PROJECT_STATUS.md commit: dfcc0299e44ca290a2f987c8d9eb4e87635bdc5e; blob: b879b54e0043d81fb932b9ab393b2a53dfc2f997.
+- WORK_LOG.md commit containing the research record: 3188af5e8f660f0f21337d82ad10abc9c447c0cd; blob before this hash note: 528a637ddd512f613ef7d411eef57836b685b115.
+- All three files were fetched again after update and the new section was found. Branch HEAD at verification: 3188af5e8f660f0f21337d82ad10abc9c447c0cd. This note creates the next WORK_LOG commit; verify the final HEAD after writing.
