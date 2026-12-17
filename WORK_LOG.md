@@ -284,3 +284,49 @@
 **Git:** рабочая ветка test/kinogo-fun-datavex. Исходный HEAD: c4b93e380970c82905da66794153c9d69137e9de. Коммиты этапа: 8645235f371206c3034e83fc35804e9ea3821856 (DATAVEX_SPIKE.md), a86ef54357fda6983f48bc6598bb55780034490c (PROJECT_STATUS.md), 7ddfcdbebdb65c9173b745b695385ecda9e3d43d (WORK_LOG.md). Итоговый HEAD проверен: 7ddfcdbebdb65c9173b745b695385ecda9e3d43d.
 
 **Следующий шаг:** получить Initiator/script URL для уже наблюдавшегося /ws/ в сессии embed 92642 либо проверить соответствующую запись HAR. Не повторять HLS и header tests.
+
+
+## 2026-12-17 — Декодирование заголовков AllPlay manifest HEAD probe
+
+**Цель:** уточнить, как AllPlay bundle применяет Accepts-Controls и Bearer-заголовки, и не смешивать HEAD-проверку manifest URL с GET-загрузкой HLS media.
+
+**Выполнено:**
+- Повторно прочитан source/app.9c1d61e2.js из smersh16/br, SHA e2bb580ed73d29ae2254d2152f97d7626a7f8b29.
+- Выполнен изолированный запуск только пролога string-table decoder (до webpackChunk), без исполнения player bundle; массив строк успешно восстановлен.
+- По локальному wrapper K4 декодированы строки, используемые в методе loadManifest.
+- Подтверждены method HEAD, credentials same-origin, redirect follow, mode cors.
+- Подтверждено: Accepts-Controls берётся из reloadManifestQuery.getStreamToken(false), с fallback на reloadManifestQuery.query; Authorizations формируется из Bearer + reloadManifestQuery.guard.
+- Сопоставлено с ранее проведёнными пользовательскими A/B GET-тестами: эти заголовки не были обязательны на проверенных .m4s и init .mp4 при наличии соответствующего Origin/Referer.
+
+**Изменённые файлы:**
+- mods/MirageTs/DATAVEX_SPIKE.md — добавлена точная семантика заголовков для HEAD probe и ограничения применимости.
+- PROJECT_STATUS.md — добавлено уточнение в текущее состояние.
+- WORK_LOG.md — добавлена запись этапа и исправляется точность предыдущего Git HEAD в журнале.
+
+**Команды и проверки:**
+- GitHub API: перед изменением прочитаны все три документа и проверена ветка.
+- Статический анализ bundle; изолированный decoder не выполнял webpack/player код.
+- После записи все три документа повторно прочитать и проверить HEAD.
+- Сборка и тесты не запускались: исходный код MirageTs не менялся.
+
+**Фактические результаты:**
+- AllPlay loadManifest использует HEAD probe с Accepts-Controls и Authorizations, сформированными из полей runtime config.
+- Эти сведения не устанавливают обязательность заголовков для GET сегментов или плейлистов.
+- В доступном наборе файлов не найден HAR/Initiator, связывающий AllPlay bundle с embed 92642.
+- Backend endpoint для сохранённого sample_Response остаётся неустановленным; строковые константы из string table без подтверждённого callsite не интерпретируются как endpoint.
+
+**Обнаруженные проблемы / ограничения:**
+- Нет сетевого HAR/Initiator целевой страницы 92642 в сохранённых артефактах.
+- Точная связь bundle с текущей страницей и endpoint конфигурации не подтверждены.
+- Range/seek и E2E playback MirageTs не проверялись.
+
+**Принятые решения:**
+- Не переносить HEAD-набор заголовков на GET media автоматически.
+- Не менять MirageTs до получения сетевой цепочки целевого Player 2.
+- Не назначать API-роль доменам/путям из одной только string table.
+
+**Статус:** ВЫПОЛНЕНО И ПРОВЕРЕНО — декодирован конкретный HEAD probe в AllPlay bundle. В ПРОЦЕССЕ — идентификация bundle и backend response целевого embed 92642. MirageTs integration — НЕ ВЫПОЛНЕНО.
+
+**Git:** рабочая ветка test/kinogo-fun-datavex. HEAD до этого этапа: 89882734f3d3c8a02dc3f750dca7d45f1747f11f. Предыдущая запись WORK_LOG называла итогом 7ddfcdb..., однако сам WORK_LOG был затем изменён отдельным коммитом 89882734...; поэтому HEAD перед текущим этапом — 89882734... Коммиты текущего этапа и конечный HEAD указать после повторной проверки.
+
+**Следующий шаг:** получить Initiator/script URL для AllPlay /ws/ в embed 92642 или соответствующий HAR; без этого не утверждать, что найденный bundle относится к целевому Player 2.
