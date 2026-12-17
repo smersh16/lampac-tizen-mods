@@ -146,3 +146,42 @@
 
 **Следующий шаг:** выполнить два раздельных GET: Referer-only и Origin-only; сравнить HTTP status и X-VD.
 
+
+
+## 2026-12-17 — Проверка userplay GET media segment и изоляция Origin
+
+**Цель:** уточнить требования userplay CDN к Origin/Referer и зафиксировать полный успешный GET media segment.
+
+**Выполнено:**
+- Получены результаты раздельных GET Media Playlist: Origin-only — HTTP 200; Referer-only — HTTP 403 с `X-VD: origin_mismatch`.
+- Подтверждено для Master Playlist: GET с Origin — HTTP 200; без Origin — HTTP 403 с `X-VD: origin_mismatch`.
+- Изучен предоставленный полный GET-захват `.m4s`: HTTP 200, Content-Type `video/mp4`, Content-Length 3193956, Accept-Ranges `bytes`.
+- В успешном запросе сегмента одновременно присутствовали Origin, Referer, `authorizations` (Bearer) и `accepts-controls`.
+- Учтён отдельный OPTIONS preflight: HTTP 204; Access-Control-Allow-Headers разрешает `Accepts-Controls` и `Authorizations`, Access-Control-Allow-Methods содержит GET/HEAD/OPTIONS.
+
+**Изменённые файлы:**
+- `mods/MirageTs/DATAVEX_SPIKE.md` — добавлены результаты Origin/Referer, GET сегмента, OPTIONS preflight и границы выводов.
+- `PROJECT_STATUS.md` — актуализирован статус исследования и следующий эксперимент.
+- `WORK_LOG.md` — добавлена запись текущего этапа.
+
+**Фактические результаты:**
+- Origin необходим для успешных GET Master Playlist и Media Playlist в проверенных условиях; Referer-only не заменяет Origin.
+- GET сегмента успешен при одновременном наличии Origin, Referer, Bearer и accepts-controls.
+- Не установлено, какие из Referer, Bearer и accepts-controls необходимы для GET сегмента по отдельности.
+- OPTIONS 204 является preflight, а не загрузкой media.
+
+**Обнаруженные проблемы / ограничения:**
+- Нет A/B-результатов для Bearer и accepts-controls на GET сегмента.
+- Успешный CDN GET не подтверждает локальное проксирование, seek или воспроизведение в MirageTs/Lampa.
+- IP-binding не исследуется на этом этапе по решению пользователя.
+
+**Принятые решения:**
+- Не менять код MirageTs до завершения исследования request headers и source/token lifecycle.
+- Следующий эксперимент — матрица GET сегмента с постоянными Origin и Referer и четырьмя сочетаниями Bearer/accepts-controls.
+- В документацию не включать значения URL-токенов и авторизационных заголовков.
+
+**Статус:** ВЫПОЛНЕНО И ПРОВЕРЕНО — раздельная проверка Origin/Referer для плейлистов и успешный GET сегмента при полном наборе заголовков. В ПРОЦЕССЕ — изоляция Bearer и accepts-controls для сегмента. MirageTs integration — НЕ ВЫПОЛНЕНО.
+
+**Git:** изменения сохранены в ветке `test/kinogo-fun-datavex`; SHA коммитов и итоговый HEAD указать после повторного чтения файлов.
+
+**Следующий шаг:** выполнить A/B GET-запросы сегмента с постоянными Origin и Referer, изменяя только наличие Bearer и accepts-controls.
