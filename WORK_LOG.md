@@ -500,3 +500,11 @@ Git:
 
 Следующий шаг:
 Если необходимо объяснить конкретный POST при переключении аудио, исследовать причину запуска `translationType1` в этой операции. Не повторять уже подтверждённую цепочку audiochange → WS и не менять MirageTs без согласования.
+
+
+Git verification after the 2026-12-18 documentation update:
+- `mods/MirageTs/DATAVEX_SPIKE.md`: commit `b5728eccf5b012faf4e9fb3a4bc60e8bd6a9a3fc`; blob `74b9bd0c83e67a9cbb7ff36212df0ada3b4aa605`.
+- `PROJECT_STATUS.md`: commit `266da6ae0ddf6a18cdbd83fd4464bedaf0c0292c`; blob `23750ffc2bf42e45cec98fa4aad4753b827e2b67`.
+- `WORK_LOG.md`: commit `35e8dbd9bd93f534469354bb5cfaeb82dcef3efb`; blob `aa1d313ccce3e75a13aeb2f9a9cf4cbf3d27a601`.
+- All three files were fetched again after writing; the new audiochange/WebSocket section was present in each.
+- Branch HEAD after the three writes: `35e8dbd9bd93f534469354bb5cfaeb82dcef3efb`. This verification note is a subsequent WORK_LOG update; verify the final HEAD after writing it.
