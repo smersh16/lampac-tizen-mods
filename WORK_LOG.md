@@ -46,3 +46,56 @@
 **Коммиты документации:** `63f4ededd178e04c61672e7705640da54f2b4e87` (DATAVEX_SPIKE.md), `be2c188c24006376baae09f7ae9fd1ac385b054b` (PROJECT_STATUS.md), `4a39263dec42bb7bb5c7bdce92740fc44f2dc68` (WORK_LOG.md). Последний из перечисленных был HEAD ветки сразу после добавления трёх документов.
 
 **Следующий шаг:** проверить сохранённый HAR/экспорт на payload/response POST `/events` и входящие/исходящие WebSocket frames. Если их там нет — запросить только эти недостающие данные.
+
+
+## 2026-12-17 — Анализ userplay / AllPlay WebSocket и /events
+
+**Цель:** продолжить исследование после предоставленных пользователем HLS, WebSocket и POST /events наблюдений; установить назначение control-channel и точку выдачи источников по сохранённым артефактам.
+
+**Выполнено:**
+- Проверен текущий HEAD рабочей ветки test/kinogo-fun-datavex (c873afa9f9f2fd8894e305fe94a4425228064dc7) и фактическое состояние Controller.cs; код MirageTs не менялся.
+- Повторно изучен ранее загруженный Markdown. HAR/экспорта с payload /events и WebSocket frames в доступных файлах нет.
+- Изучены файлы репозитория smersh16/br: source/sample_Response, source/app.9c1d61e2.js, source/eP_decoded.js.
+- В sample_Response установлена структура hlsSource: 3 аудио/переводных варианта × 6 уровней качества; в каждой записи качества присутствуют 3 альтернативных URL. Есть tracks, pnr, pnk, pnw, pnc.
+- В клиентском bundle найдена реализация WebSocket с query-параметрами sid, v=2.1, t, обработчиком config_update и полями edge_hash, playlist_hash, ttl.
+- Установлено, что HLS loader получает getStreamToken и waitStreamToken; WS обновляет вспомогательные stream/edge tokens и срок их актуальности. Это control plane, а не транспорт байтов видеосегментов.
+- В том же bundle /events реализован как telemetry queue: батч playback events отправляется через sendBeacon либо same-origin fetch POST с keepalive.
+- Проверено, что WS host из сохранённого sample отличается от пользовательского aport-as.allarknow.online; точная связь с целевой страницей Kinogo-fun 52014 не доказана.
+- Проверен GitHub Actions run 50104882745 (#77): завершился с success.
+
+**Изменённые файлы:**
+- mods/MirageTs/DATAVEX_SPIKE.md — добавлены результаты анализа userplay/AllPlay, схема WS token refresh, назначение /events, ограничения сопоставления и предупреждение о секретах в исходном sample.
+- PROJECT_STATUS.md — обновлены подтверждённые результаты, блокирующие вопросы, следующий шаг и CI status.
+- WORK_LOG.md — добавлена эта запись.
+
+**Команды и проверки:**
+- GitHub API: чтение ветки и текущего Controller.cs.
+- GitHub API: чтение smersh16/br/source/sample_Response, source/app.9c1d61e2.js, source/eP_decoded.js, source/page.html, сохранённого Kinogo HTML.
+- Статический анализ JSON/JS без выполнения скрипта и без использования подписанных URL.
+- GitHub Actions run 50104882745: completed / success.
+- После записи документов требуется повторное чтение изменённых файлов.
+
+**Фактические результаты:**
+- В сохранённом AllPlay bundle WebSocket config_update обновляет edge_hash/playlist_hash и ttl.
+- HLS loader использует callbacks получения/ожидания stream token.
+- /events в этом bundle служит отправке событий воспроизведения и диагностической телеметрии.
+- Сохранённый sample_Response содержит HLS URL по аудио и качеству, а также данные для WS control channel.
+- Это объясняет архитектуру исследованного bundle, но пока не доказывает, что точная сессия Kinogo-fun Player 2 использует именно его.
+
+**Обнаруженные проблемы / ограничения:**
+- source/sample_Response в публичном smersh16/br содержит полные opaque signed URLs и длинное значение pnk. Их актуальность неизвестна. Значения не копировались в lampac-tizen-mods; рекомендуется заменить публичный sample на redacted fixture.
+- WS host в сохранённом sample не совпадает с пользовательским host; точная связь требует подтверждения через уже существующий Initiator/script URL или HAR.
+- source/page.html относится к отдельной странице с Lumex/Alloha/HDVB; не использовать его для доказательства цепочки Kinogo-fun Player 2.
+- Нет успешного end-to-end playback через MirageTs/Lampa.
+
+**Принятые решения:**
+- Не считать /events источником токенов: в исследованном bundle он является telemetry endpoint.
+- Рассматривать WebSocket как канал обновления вспомогательных stream tokens (edge_hash/playlist_hash) с TTL, но только для данного bundle.
+- Считать первичную выдачу HLS URL частью конфигурационного API response, если целевая страница подтвердит ту же схему.
+- Не менять MirageTs code до подтверждения bundle/API response целевого Player 2 и обязательных заголовков.
+
+**Статус:** исследование продвинулось; назначение WS и /events установлено для сохранённого AllPlay bundle; связь с точной Kinogo-fun сессией ещё не подтверждена.
+
+**Git:** документационные изменения записываются в test/kinogo-fun-datavex; итоговый SHA будет зафиксирован после записи всех файлов. CI run 50104882745 для предыдущего документационного коммита — success.
+
+**Следующий шаг:** сопоставить Initiator URL/имя скрипта уже наблюдавшегося /ws/ с source/app.9c1d61e2.js; затем подтвердить endpoint и схему ответа, которая содержит hlsSource.
