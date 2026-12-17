@@ -96,6 +96,6 @@
 
 **Статус:** исследование продвинулось; назначение WS и /events установлено для сохранённого AllPlay bundle; связь с точной Kinogo-fun сессией ещё не подтверждена.
 
-**Git:** изменения сохранены в test/kinogo-fun-datavex. Коммиты текущего этапа: 4d9cd01290e78d61474f372ed3ab11b5ff15615d (DATAVEX_SPIKE.md), e6fa9162b37ec5c4a86daac492cb587d3d5923db (PROJECT_STATUS.md), 54c7e5fb1276097b0b8c43c8b6eab5ac557b1441 (WORK_LOG.md до фиксации итогового SHA). CI run 50104882745 для предыдущего документационного коммита — success.
+**Git:** изменения сохранены в test/kinogo-fun-datavex. Коммиты текущего этапа: 4d9cd01290e78d61474f372ed3ab11b5ff15615d (DATAVEX_SPIKE.md), e6fa9162b37ec5c4a86daac492cb587d3d5923db (PROJECT_STATUS.md), 54c7e5fb1276097b0b8c43c8b6eab5ac557b1441 (WORK_LOG.md), e355b6ed4d0c1a6e44c8a494b92dcfa90bc52752 (фиксация журнала). CI run 50104882745 для предыдущего документационного коммита — success.
 
 **Следующий шаг:** сопоставить Initiator URL/имя скрипта уже наблюдавшегося /ws/ с source/app.9c1d61e2.js; затем подтвердить endpoint и схему ответа, которая содержит hlsSource.
