@@ -108,11 +108,11 @@ Established from supplied network responses and playlist bodies:
 - Player 2's supplied media-playlist fragment uses an MP4 init segment and `.m4s` media segments.
 - Player 2's WebSocket handshake returned 101, its `/events` POST returned 200, and the reported playlist/init/media GET requests returned successful HTTP statuses.
 
-Not established:
-- whether Player 1 and Player 2 share a backend, embed, CDN authorization mechanism, or token service;
-- which request initially obtains the `userplay.live` signed URL;
-- whether `/events` or WebSocket frames participate in URL/token issuance or renewal;
-- token lifetime, binding to cookies/IP/session, and renewal trigger;
+Not established for the exact Kinogo-fun Player 2 session:
+- whether its loaded JavaScript bundle is the same AllPlay client bundle inspected in `smersh16/br/source/app.9c1d61e2.js`;
+- whether its exact API response has the same schema as `smersh16/br/source/sample_Response`;
+- whether the observed `aport-as.allarknow.online` WebSocket is the same deployment of the protocol whose saved sample uses a different host;
+- exact token binding to cookies/IP/session and the refresh trigger in the target session;
 - required Referer, Origin, cookies, or other CDN headers;
 - Range and seek behavior;
 - whether the observed CDN alternatives fail over;
@@ -159,3 +159,80 @@ If these materials exist in the previously supplied HAR/export, inspect that art
 - No successful Kinogo-fun end-to-end playback through MirageTs/Lampa has been demonstrated.
 
 Do not treat this investigation document as evidence that Kinogo-fun playback is implemented.
+
+
+## Additional protocol evidence: saved userplay / AllPlay client artifacts
+
+A separate set of artifacts in the public repository `smersh16/br` provides a useful protocol lead. These artifacts are not proven to originate from the exact Kinogo-fun page `52014`; keep them separate from the Datavex capture until the target page's Initiator/script URL is matched.
+
+References:
+- [`source/sample_Response`](https://github.com/smersh16/br/blob/main/source/sample_Response) — blob SHA `20e9eaa975b13a435ef0e3a89188ba37dbf18374`.
+- [`source/app.9c1d61e2.js`](https://github.com/smersh16/br/blob/main/source/app.9c1d61e2.js) — blob SHA `e2bb580ed73d29ae2254d2152f97d7626a7f8b29`.
+- [`source/eP_decoded.js`](https://github.com/smersh16/br/blob/main/source/eP_decoded.js) — blob SHA `07b270f702488fde737d0f35b1f05a1d716b8a9b`.
+
+### Initial HLS source configuration
+
+The saved JSON response has:
+- `hlsSource`: 3 audio/translation entries; each has six quality keys (360, 480, 720, 1080, 1440, 2160);
+- each quality value contains three alternative URLs, with the observed host families `userplay.live`, `play-revers.live`, and `reserve-stream.com`;
+- `tracks`: eight caption tracks in the sample, served from `userplay.live`;
+- `pnr`: a WebSocket endpoint;
+- `pnk`: a long session parameter;
+- `pnw`: numeric value 90;
+- `pnc`: an array of 24 fallback values.
+
+This structure is consistent with the previously supplied observation that different qualities are served as separate tokenized HLS master URLs. It suggests that the initial signed HLS URLs are delivered together in the player configuration/API response, while the player selects the requested audio/quality URL. It does not prove that this exact saved response belongs to Kinogo-fun page ID `52014`.
+
+### WebSocket control channel and stream-token refresh
+
+The inspected AllPlay client bundle contains a WebSocket client that constructs the connection URL in this form:
+
+```text
+<configured-ws-url>?sid=<session-value>&v=2.1&t=<current-timestamp>
+```
+
+This matches the query shape of the user-reported `/ws/` request (`sid`, `v=2.1`, `t`). The saved response's `pnr` host differs from the user-reported `aport-as.allarknow.online` host, so the exact host/deployment match is not yet established; the client accepts the WS URL dynamically from configuration rather than hardcoding one host.
+
+The client handles incoming JSON messages only when:
+- `type` is `config_update`;
+- `edge_hash` is present.
+
+It then:
+- stores the new `edge_hash`;
+- stores `playlist_hash` when supplied;
+- updates its token-validity timer from `ttl` (the value is converted from seconds to milliseconds);
+- notifies a waiting callback with the new edge hash.
+
+The same code exposes `getStreamToken` and `waitStreamToken` callbacks to the HLS loader. The loader calls these callbacks while preparing HLS requests; the returned edge/playlist token or fallback value is used as request authorization data. When the token is missing or stale, the client waits for/re-establishes the WebSocket channel. An invalid-segment callback resets the token manager.
+
+**Interpretation:** in this inspected client implementation, WebSocket is a control-plane channel for dynamic stream-token/edge configuration, not merely a heartbeat channel and not the media-byte transport. It refreshes auxiliary request authorization values; it does not itself replace the original `hlsSource` master-playlist URLs.
+
+### Meaning of POST /events
+
+The same bundle defines a relative `/events` endpoint and an event queue. Before flushing, it builds a payload containing:
+- `token`, `domain`, `loadId`, `isTrailer`, `dropped`, `playerInitAt`;
+- `clientSessionId`, `clientRequestId`, `env`;
+- `events` — the buffered player-event records.
+
+It sends this batch with `navigator.sendBeacon('/events', ...)` when available, otherwise with a same-origin `fetch` POST using `keepalive`. The queue records playback state and timing information.
+
+**Interpretation:** for this inspected client, `POST /events` is analytics/telemetry delivery, not the source of new HLS URLs or the WebSocket token-refresh response. This is a strong explanation for the user-observed successful POST to `/events`, provided the target Kinogo-fun player uses the same client implementation. The exact association still needs to be verified.
+
+### Separation from Datavex
+
+The saved Kinogo page in `smersh16/br/mirage/...` contains an iframe to `api.datavex.ws/embed/movie/95200`; its top-level saved HTML does not contain `userplay.live`, `hlsSource`, or `pnr`. The separate `source/page.html` artifact is a different page with Lumex/Alloha/HDVB player choices. These files must not be merged into one proven playback chain.
+
+### Security note
+
+The public `smersh16/br/source/sample_Response` file contains full opaque signed media URLs and a long `pnk` session value. Those values were not copied into this document. Their current validity is unknown; treat them as credentials and replace the public sample with a redacted fixture if the repository is intended to remain public.
+
+## Revised next investigation step
+
+Do not repeat quality switching, master-playlist retrieval, or the initial segment tests.
+
+The next proof needed is a direct association between the target Kinogo-fun Player 2 session and the inspected AllPlay bundle:
+1. identify the script URL/filename shown as Initiator for the already observed `/ws/` request, or the already saved equivalent from HAR;
+2. if it is the same bundle, the current evidence supports this model: API/config response supplies the opaque `hlsSource` URLs and WS parameters; WebSocket `config_update` supplies renewable `edge_hash`/`playlist_hash` values; `/events` sends telemetry;
+3. if it is a different bundle, inspect that exact script and its response schema instead of assuming protocol identity.
+
+No code change should be made until this association and the target session's required request headers are confirmed.
