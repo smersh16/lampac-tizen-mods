@@ -33,30 +33,28 @@
 - Player 1: предоставлен статический DASH MPD с раздельными WebM/AV1 видео и WebM/Opus аудио.
 - Player 2: предоставлены три отдельные HLS master-playlist выборки для профилей 854x358, 1280x536 и 1920x804; media-playlist фрагмент использует MP4 init и `.m4s`.
 - Для Player 2 сообщены HTTP 200 на GET master playlist, init segment и первый media segment; WebSocket handshake — 101; POST `/events` — 200.
-- Назначение `/events` и WebSocket frames не установлено.
-- Механизм первоначальной выдачи и обновления токена `userplay.live` не установлен.
+- В отдельном сохранённом AllPlay клиентском bundle найдена реализация WebSocket `config_update`: `edge_hash`, `playlist_hash`, `ttl`; HLS loader использует callbacks `getStreamToken` и `waitStreamToken`. Это подтверждает назначение WS как control plane для динамических stream tokens в этом bundle.
+- В том же bundle `/events` реализован как очередь telemetry/player events с POST через `sendBeacon` или `fetch keepalive`.
+- В `source/sample_Response` сохранена конфигурация `hlsSource` с URL по качествам и альтернативным CDN, а также `pnr`/`pnk`/`pnw`/`pnc`.
+- Формат WS URL совпадает с пользовательским наблюдением (`sid`, `v=2.1`, `t`), но WS host в сохранённом sample отличается от `aport-as.allarknow.online`. Прямая связь этих артефактов с конкретным Player 2 страницы Kinogo-fun `52014` ещё не подтверждена.
 - Связь между Player 1 Datavex `/x-en-x/` и Player 2 `userplay.live` не доказана.
 
 ## Неизвестные / блокирующие вопросы
 
-1. Какой запрос выдаёт первоначальный подписанный HLS URL Player 2?
-2. Участвуют ли POST `/events` или WebSocket в получении/обновлении источника?
-3. Каковы срок действия токена и условия его обновления?
-4. Какие cookies и HTTP-заголовки обязательны для CDN?
+1. Использует ли точный Kinogo-fun Player 2 тот же AllPlay bundle и схему `sample_Response`?
+2. Какой API endpoint в целевой сессии возвращает `hlsSource` и параметры WS?
+3. Совпадает ли WS host `aport-as.allarknow.online` с динамически задаваемым endpoint из изученного bundle?
+4. Каковы фактические cookies и HTTP-заголовки, обязательные для CDN и локального прокси?
 5. Работают ли Range и seek с проксированием MirageTs?
 6. Подтверждено ли воспроизведение через MirageTs в Lampa на целевом устройстве?
 
 ## Следующий шаг
 
-Проверить содержимое уже сохранённого HAR/экспорта первоначального исследования на предмет:
-- payload и response POST `/events`;
-- входящих и исходящих WebSocket frames.
-
-Не повторять уже выполненное переключение качества и первичный анализ Initiator. Если нужных данных в сохранённом артефакте нет, запросить только недостающие payload/frames с удалёнными секретами.
+Установить связь целевого Kinogo-fun Player 2 с найденным AllPlay bundle: использовать уже имеющийся Initiator/script URL для `/ws/` либо соответствующую запись HAR. Не повторять переключение качества и начальные HLS-запросы. Если bundle совпадает, дальше проверить API response schema и точные request headers; если нет — исследовать фактический bundle целевой страницы.
 
 ## Проверки и ограничения
 
 - Код в этом этапе не изменялся.
 - Сборка и playback tests в рамках этого этапа не запускались.
 - Успешное воспроизведение Kinogo-fun через MirageTs не подтверждено.
-- Для документационного коммита `fd9e26aec6b97e80db90a9d4af329e126e058a05` GitHub Actions run `50104882745` (#77) при последней проверке находился в состоянии `in_progress`; результат сборки ещё не подтверждён.
+- Для коммита `fd9e26aec6b97e80db90a9d4af329e126e058a05` GitHub Actions run `50104882745` (#77) завершился с `success`. Для последующих документационных коммитов отдельный workflow run в выборке не найден.
