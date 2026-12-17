@@ -232,3 +232,55 @@
 **Git:** изменения отправлены последовательно в ветку test/kinogo-fun-datavex. Коммиты этапа: 86de136337321da54ce19b1c38ff27cd38f18b9c (DATAVEX_SPIKE.md), 8e5508386b5448ab7d57417ced71e681dfba84f6 (PROJECT_STATUS.md); WORK_LOG.md будет записан следующим коммитом. Итоговый HEAD и сохранность содержимого проверить после записи.
 
 **Следующий шаг:** проверить уже имеющиеся материалы Initiator/HAR для связи целевого Player 2 с AllPlay bundle; при отсутствии данных запросить только URL/имя скрипта-инициатора для /ws/.
+
+
+## 2026-12-17 — Разбор Datavex cdn.js и уточнение AllPlay control plane
+
+**Цель:** установить назначение WebSocket-каналов Datavex, проверить преобразование /x-en-x/ и уточнить модель получения HLS-конфигурации/stream token в сохранённом AllPlay bundle.
+
+**Выполнено:**
+- Повторно проверены README, PROJECT_STATUS, DATAVEX_SPIKE и последние записи WORK_LOG в рабочей ветке.
+- PROJECT_CONTEXT.md в ветке отсутствует (GitHub API вернул 404); отсутствие документа не восполнялось предположениями.
+- Прочитан сохранённый cdn.js из smersh16/br, SHA 1543480509036f1525b7145440d2e78ce6805be2.
+- Проверено декодирование встроенных XOR-строк: stats WS — wss://stats.myangular.life/ws?cdn; default media fallback — wss://ws.getzend.digital/px; HTML override — wss://wsr.getzend.digital/px.
+- По исходнику установлено, что /x-en-x/ формируется из часового bucket, пути и query через btoa и замену Base64-алфавита. Уточнено, что O указывает на self.btoa, а не на Date.now.
+- Подтверждено, что stats WS отправляет telemetry JSON с project: "cdn"; media fallback WS — отдельный канал, который передаёт url, range, req: "f" и принимает бинарные ответы.
+- Прочитана сохранённая HTML 95200.html, SHA 1e0f80a7dae8d29efb2d2bdc991b6a3371c8f792: Datavex/Venom конфигурация с consumerHost=kinogo-fun.tv, consumerId=87938, playerBase Venom и подключением cdn.js/player.js; в HTML не обнаружены hlsSource, pnr, userplay.live.
+- Повторно исследован source/app.9c1d61e2.js, SHA e2bb580ed73d29ae2254d2152f97d7626a7f8b29: подтверждены HLS callbacks getStreamToken, waitStreamToken, onInvalidSegment, WS config_update обработка edge_hash/playlist_hash/ttl и telemetry роль /events.
+
+**Изменённые файлы:**
+- mods/MirageTs/DATAVEX_SPIKE.md — добавлены разбор URL rewrite, два Datavex WS канала, конфигурация HTML 95200, сопоставление с AllPlay и границы доказательств.
+- PROJECT_STATUS.md — обновлены подтверждённые результаты и следующий шаг.
+- WORK_LOG.md — добавлена запись текущего этапа.
+
+**Команды и проверки:**
+- GitHub API: проверены репозиторий, рабочая ветка, HEAD и содержимое файлов.
+- GitHub fetch: прочитаны сохранённые исходники cdn.js, app.9c1d61e2.js, eP_decoded.js, sample_Response, HTML 95200.html.
+- Декодирование XOR-строк выполнено локально по алгоритму из исходника.
+- После записи документы должны быть повторно прочитаны; HEAD ветки должен быть проверен.
+- Сборка/тесты не запускались: исходный код MirageTs не изменялся.
+
+**Фактические результаты:**
+- stats.myangular.life — Datavex telemetry, не AllPlay token control plane.
+- wsr.getzend.digital/px — отдельный media fallback Datavex, его использование в текущей сессии не подтверждено.
+- /x-en-x/ — кодированное представление часового bucket + pathname + query; это не источник HLS-конфигурации.
+- AllPlay bundle действительно содержит отдельную WS-модель обновления HLS request tokens, но его связь с embed 92642 не установлена.
+- /events в изученном AllPlay bundle — telemetry.
+
+**Обнаруженные проблемы / ограничения:**
+- PROJECT_CONTEXT.md отсутствует в рабочей ветке.
+- Не получен Initiator/script URL для AllPlay /ws/ в целевой сессии 92642.
+- Не подтверждено фактическое использование Datavex media fallback.
+- Не проверены Range/seek и end-to-end playback через MirageTs/Lampa.
+
+**Принятые решения:**
+- Не смешивать Datavex/Venom и AllPlay Player 2.
+- Не трактовать stats.myangular.life как канал обновления токенов.
+- Не менять код MirageTs до подтверждения bundle целевой сессии и реальной схемы получения конфигурации.
+- Не сохранять временные URL, Bearer, session ID и другие значения сессии.
+
+**Статус:** ВЫПОЛНЕНО И ПРОВЕРЕНО — статический анализ сохранённого cdn.js и AllPlay bundle. В ПРОЦЕССЕ — доказательство связи целевого embed 92642 с AllPlay bundle. MirageTs integration — НЕ ВЫПОЛНЕНО.
+
+**Git:** рабочая ветка test/kinogo-fun-datavex; исходный HEAD перед записью: c4b93e380970c82905da66794153c9d69137e9de. SHA новых коммитов и итоговый HEAD указать после повторного чтения файлов.
+
+**Следующий шаг:** получить Initiator/script URL для уже наблюдавшегося /ws/ в сессии embed 92642 либо проверить соответствующую запись HAR. Не повторять HLS и header tests.
