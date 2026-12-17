@@ -91,3 +91,22 @@
 - Выводы ограничены конкретными URL/сессиями. Нельзя считать их универсальной спецификацией CDN.
 - Код MirageTs не изменялся; сборка, Range/seek через прокси и end-to-end playback не проверялись. IP-binding отложен по решению пользователя.
 - Следующий шаг: продолжить установление связи целевого Player 2 с AllPlay bundle/API response; не переходить к реализации только на основании этих header-тестов.
+
+
+## Дополнение — исследование Datavex cdn.js и AllPlay (2026-12-17)
+
+**ВЫПОЛНЕНО И ПРОВЕРЕНО — анализ сохранённого cdn.js:**
+- /x-en-x/ формируется из часового bucket, pathname и search; далее применяется btoa и таблица подстановки Base64-алфавита. Функция O — self.btoa; Date.now() вызывается отдельно.
+- stats.myangular.life/ws?cdn — telemetry канал Datavex.
+- Media fallback — отдельный WS (R.ws); в сохранённой HTML 95200 он переопределён на wsr.getzend.digital/px. Реальное использование fallback в пользовательской сессии не подтверждено.
+- Сохранённая HTML 95200 содержит Datavex/Venom (consumerHost=kinogo-fun.tv, consumerId=87938, Venom playerBase, cdn.js, player.js), но не содержит hlsSource, pnr или userplay.live.
+
+**Уточнение AllPlay bundle:**
+- app.9c1d61e2.js внедряет в HLS loader callbacks getStreamToken, waitStreamToken, onInvalidSegment.
+- Конфигурационный ответ плеера использует hlsSource и WS-конфигурацию; WS config_update обновляет edge_hash, опционально playlist_hash и TTL.
+- /events в этом bundle — telemetry/player events, а не источник HLS-конфигурации.
+- Точная связь этого bundle с целевым embed 92642 пока не доказана.
+
+**Следующий шаг:** получить только Initiator/script URL для AllPlay /ws/ в целевой сессии 92642 (или использовать соответствующую запись HAR), чтобы подтвердить/опровергнуть идентичность bundle. Не повторять уже выполненные HLS и заголовочные эксперименты.
+
+**Код MirageTs:** не изменялся. Сборка и playback tests не запускались.
