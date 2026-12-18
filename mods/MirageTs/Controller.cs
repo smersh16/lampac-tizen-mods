@@ -667,6 +667,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
         tsFmp4 = canRemux;
         tsInit = null;
+        // Unsupported fMP4 cases (encryption/byte ranges) must remain on the byte-preserving route.
+        bool routeThroughTs = tsMode && (!map.Success || canRemux);
         var sb = new StringBuilder();
 
         foreach (string raw in text.Split('\n'))
@@ -690,11 +692,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (line.StartsWith("#"))
             {
                 line = Regex.Replace(line, @"(?i)(URI="")([^""]+)("")",
-                    m => m.Groups[1].Value + LocalResourceUri(m.Groups[2].Value, playlistUrl, tsMode) + m.Groups[3].Value);
+                    m => m.Groups[1].Value + LocalResourceUri(m.Groups[2].Value, playlistUrl, routeThroughTs) + m.Groups[3].Value);
             }
             else if (line.Length > 0)
             {
-                string local = LocalResourceUri(line, playlistUrl, tsMode);
+                string local = LocalResourceUri(line, playlistUrl, routeThroughTs);
                 if (canRemux)
                 {
                     string id = local.Substring(local.LastIndexOf('/') + 1);
