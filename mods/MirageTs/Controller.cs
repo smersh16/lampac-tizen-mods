@@ -130,8 +130,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     curenthsl = default;
 
                     MirageResourceCache.Clear();
-            resourceFallbackHeaders.Clear();
-            resourceFallbackTasks.Clear();
+                    resourceFallbackHeaders.Clear();
+                    resourceFallbackTasks.Clear();
                 }
                 catch { }
             }
@@ -1268,6 +1268,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 await page.CloseAsync();
 
             MirageResourceCache.Clear();
+            resourceFallbackHeaders.Clear();
+            resourceFallbackTasks.Clear();
 
             page = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
             if (page == null) { PlayerDiag("player", "page creation failed"); return default; }
