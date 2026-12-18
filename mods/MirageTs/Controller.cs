@@ -645,49 +645,57 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     Timeout = 20000
                 }).ConfigureAwait(false);
 
-            if (response.Status != 200)
+            try
             {
-                Diag("cache-fallback", $"failed; resource={resource.Id}; result=http_status; status={response.Status}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
-                return false;
-            }
+                if (response.Status != 200)
+                {
+                    Diag("cache-fallback", $"failed; resource={resource.Id}; result=http_status; status={response.Status}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                    return false;
+                }
 
-            byte[] body = await response.BodyAsync().ConfigureAwait(false);
-            if (body == null || body.Length < 8)
+                byte[] body = await response.BodyAsync().ConfigureAwait(false);
+                if (body == null || body.Length < 8)
+                {
+                    Diag("cache-fallback", $"failed; resource={resource.Id}; result=empty_or_short_body; bytes={body?.Length ?? 0}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                    return false;
+                }
+
+                string responseType = response.Headers.TryGetValue("content-type", out var ct) ? ct : string.Empty;
+                bool valid;
+                if (IsPlaylist(resource))
+                    valid = Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, 16)).StartsWith("#EXTM3U", StringComparison.Ordinal);
+                else if (resource.Extension == ".ts" || resource.Extension == ".m4s" ||
+                    (resource.ContentType ?? string.Empty).Contains("video/mp2t", StringComparison.OrdinalIgnoreCase) ||
+                    (resource.ContentType ?? string.Empty).Contains("video/iso.segment", StringComparison.OrdinalIgnoreCase))
+                    valid = LooksLikeMediaPayload(body, out _, out _);
+                else
+                    valid = !responseType.Contains("text/html", StringComparison.OrdinalIgnoreCase);
+
+                if (valid && !IsPlaylist(resource) &&
+                    LooksLikeMediaPayload(body, out bool detectedPlaylist, out string detectedType))
+                {
+                    if (detectedPlaylist || detectedType == "video/iso.segment" || detectedType == "video/MP2T")
+                        resource.ContentType = detectedType;
+                }
+
+                if (!valid)
+                {
+                    Diag("cache-fallback", $"failed; resource={resource.Id}; result=body_validation_failed; content_type={responseType}; bytes={body.Length}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                    return false;
+                }
+
+                if (string.IsNullOrWhiteSpace(resource.ContentType) && !string.IsNullOrWhiteSpace(responseType))
+                    resource.ContentType = responseType;
+
+                MirageResourceCache.Save(resource, body);
+                Diag("cache-fallback", $"success; resource={resource.Id}; status={response.Status}; bytes={body.Length}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                return true;
+            }
+            finally
             {
-                Diag("cache-fallback", $"failed; resource={resource.Id}; result=empty_or_short_body; bytes={body?.Length ?? 0}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
-                return false;
+                try { await response.DisposeAsync().ConfigureAwait(false); }
+                catch { }
             }
-
-            string responseType = response.Headers.TryGetValue("content-type", out var ct) ? ct : string.Empty;
-            bool valid;
-            if (IsPlaylist(resource))
-                valid = Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, 16)).StartsWith("#EXTM3U", StringComparison.Ordinal);
-            else if (resource.Extension == ".ts" || resource.Extension == ".m4s" ||
-                (resource.ContentType ?? string.Empty).Contains("video/mp2t", StringComparison.OrdinalIgnoreCase) ||
-                (resource.ContentType ?? string.Empty).Contains("video/iso.segment", StringComparison.OrdinalIgnoreCase))
-                valid = LooksLikeMediaPayload(body, out _, out _);
-            else
-                valid = !responseType.Contains("text/html", StringComparison.OrdinalIgnoreCase);
-
-            if (valid && !IsPlaylist(resource) &&
-                LooksLikeMediaPayload(body, out bool detectedPlaylist, out string detectedType))
-            {
-                if (detectedPlaylist || detectedType == "video/iso.segment" || detectedType == "video/MP2T")
-                    resource.ContentType = detectedType;
-            }
-
-            if (!valid)
-            {
-                Diag("cache-fallback", $"failed; resource={resource.Id}; result=body_validation_failed; content_type={responseType}; bytes={body.Length}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
-                return false;
-            }
-
-            if (string.IsNullOrWhiteSpace(resource.ContentType) && !string.IsNullOrWhiteSpace(responseType))
-                resource.ContentType = responseType;
-
-            MirageResourceCache.Save(resource, body);
-            Diag("cache-fallback", $"success; resource={resource.Id}; status={response.Status}; bytes={body.Length}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
-            return true;
         }
         catch (Exception ex)
         {
