@@ -6,7 +6,7 @@
 
 - Основной репозиторий: https://github.com/smersh16/lampac-tizen-mods
 - Рабочая ветка: `fix/miragets-diag-lifecycle` (от `fix/miragets-resource-mapping`).
-- HEAD ветки: `f38a0e32d4c3fd8ab3b54dd0a28770f5445cb2b8` (исправление lifecycle диагностики и документация). База: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`. GitHub Actions run `50292914928` выполняет `Build every module`.
+- Последний кодовый commit: `7b5e75fba018390249e80b03e6334554f7f5ffb1` (fallback-загрузка HLS-ресурсов и очистка состояния сессии). База feature branch: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`. Документационные commits: `925875d5d8a1f6b328e4303e01ae11d0bcfd96de`, `167e923a4e1120a68da9def02ebbc0aa604c6c5c`.
 - Исследовательский репозиторий: https://github.com/smersh16/br
 - Исследовательская ветка: `main`
 - Подтверждённый HEAD исследовательского репозитория: `b22ceb53a8553feb71b0dc04079e6eaeeddc4452`
@@ -68,3 +68,24 @@
 - В отдельной ветке fix/miragets-diag-lifecycle подготовлено исправление: захват TraceIdentifier в начале HTTP action, передача строки в Playwright callbacks, no-throw Diag/DiagException, защита event callbacks и Response.OnCompleted.
 - Изменения не затрагивают HLS, ResourceCache, remux, качество или управление плеером.
 - Текущий статус: В ПРОЦЕССЕ; код и документация отправлены в отдельную ветку. CI run `50292914928` ещё выполняется; runtime-тест на Lampac не проводился.
+
+## Обновление — 2026-12-18: fallback отсутствующих HLS-ресурсов
+
+- В `mods/MirageTs/Controller.cs` добавлена прямая докачка через `page.Context.APIRequest` при локальном cache miss (после короткой задержки) и при исключении `response.BodyAsync()` для распознанных media/playlist response.
+- Параллельные обращения к одному resource ID используют одну общую задачу fallback в пределах текущей сессии.
+- В fallback передаются только Accept, Accept-Language, Referer и User-Agent. Cookie вручную не копируются; APIRequestContext связан с BrowserContext и использует его cookie storage.
+- В кеш сохраняются только HTTP 200 и прошедшие базовую проверку тела данные. HTTP 206 не принимается как полный ресурс.
+- При неудаче fallback прежний seek остаётся запасным механизмом. Формула seek, HLS rewriting, ResourceCache identity, remux и pause flow не менялись.
+- Добавлена диагностика `cache-fallback` без полного upstream URL, query, cookie и токенов.
+- Документация обновлена в `mods/MirageTs/README.md` и `WORK_LOG.md`.
+
+Статусы:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: fallback-логика внесена и опубликована в feature branch.
+- НЕ ПОДТВЕРЖДЕНО: CI для новых commits, успешный запрос CDN через APIRequestContext, фактическое использование proxy и устранение cache miss на Lampac.
+- Runtime-тест на реальном крупном 2160p сегменте ещё не выполнен.
+
+Следующий шаг:
+1. Проверить GitHub Actions для актуального HEAD feature branch.
+2. Если сборка успешна — развернуть эту сборку на Lampac.
+3. Проверить fallback для ранее проблемного сегмента: cache-fallback start → success → local-trans result=200.
+4. Отдельно проверить поведение при upstream 403/206 и отсутствие повторных запросов для одного resource ID.
