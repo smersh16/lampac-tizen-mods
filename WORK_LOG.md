@@ -1240,3 +1240,9 @@ Git:
 - Сверка с generated interface Microsoft.Playwright подтвердила сигнатуру `IAPIRequestContext.GetAsync(string, APIRequestContextOptions?)`. Исправлено в commit `298ffea96c7f19e0c07b8a13165702fec0c6af93`.
 - Проверено по исходникам Microsoft.Playwright, что `IAPIResponse.DisposeAsync()` существует; освобождение response оставлено.
 - Новый CI run `50311488331` для исправленного commit поставлен в очередь. Успешная сборка пока не подтверждена.
+
+### Таймаут fallback и сохранение seek как резерва
+
+- Commit `4eabde6afb736861bb8352f0dba9380eee2f51ea` ограничивает APIRequest GET десятью секундами. Локальное ожидание остаётся 20 секунд; после неудачной докачки остаётся время для seek, где он применим.
+- CI run `50311488331` для предыдущего commit `298ffea96c7f19e0c07b8a13165702fec0c6af93` завершился success: Check JSON и Build every module — success.
+- Для commit `4eabde6afb736861bb8352f0dba9380eee2f51ea` выполняется отдельный CI run `50311678183`; его итог ещё не подтверждён.
