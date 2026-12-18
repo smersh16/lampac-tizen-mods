@@ -6,7 +6,7 @@
 
 - Основной репозиторий: https://github.com/smersh16/lampac-tizen-mods
 - Рабочая ветка: `fix/miragets-resource-mapping`
-- Текущий HEAD: `bfa4afcc91da0eb8a0b6d3c7099225262bf3473c`
+- Текущий HEAD: `5e751cc4c1b25c9db0c310d684566a5baed0bfcb`
 - Исследовательский репозиторий: https://github.com/smersh16/br
 - Исследовательская ветка: `main`
 - Подтверждённый HEAD исследовательского репозитория: `b22ceb53a8553feb71b0dc04079e6eaeeddc4452`
@@ -16,10 +16,13 @@
 - Исправлено подключение `ResourceCache.cs` в `manifest.json`; пользователь подтвердил исчезновение ошибки компиляции.
 - Сквозная диагностическая трассировка добавлена в `mods/MirageTs/Controller.cs`; документация диагностики находится в `mods/MirageTs/README.md`.
 - Commit `bfa4afcc91da0eb8a0b6d3c7099225262bf3473c` содержит финальную на данный момент версию диагностики и сохранение исходной семантики обработки ошибок в `Index`.
-- GitHub Actions #150 для указанного HEAD завершился `success`. Job `compile`: `Check JSON` и `Build every module` завершились успешно; в build log — 0 ошибок компиляции. Есть предупреждения NU1608 о несовпадении версий Microsoft.CodeAnalysis и предупреждение о Node.js 20 в GitHub Actions.
+- GitHub Actions #150 для кодового commit `bfa4afc` завершился `success`. Дополнительный push-run #152 для документационного HEAD `5e751cc` также проверен: `completed / success`.
 - В workflow модуль собирается вместе с checkout `lampac-nextgen/lampac`; успешная сборка подтверждает компиляционную совместимость с выбранной workflow версией Lampac, но не runtime playback.
-- Пользователь ранее сообщил, что на Tizen видео не воспроизводится. Точная runtime причина пока не установлена.
-- В последнем переданном фрагменте логов были успешны search и iframe, но отсутствовали события входа в `Video`; этот фрагмент сам по себе не доказывает, что запрос воспроизведения был отправлен клиентом.
+- Пользователь подтвердил, что после получения списка серий нажимал на конкретную серию и запускал воспроизведение. В присланном блоке логов при этом отсутствуют `video-request` и `video`.
+- Проверен контракт Lampac `EpisodeTpl` и клиентский обработчик Lampac Online plugin (исходник `lampame/LampaC`, commit `34aaa374323abfdd0e30bc6e4fad6df9a1ce799c`, версия плагина 1.9.2): выбранный элемент с `method=call` запрашивает `file.url` через `network.native(account(file.url))`; для MirageTs это `/lite/mirage/video`. `streamlink` используется для остальных элементов playlist в зависимости от выбранного player mode; он не заменяет запрос `url` для первично выбранной серии в обычном сценарии.
+- `account()` добавляет account/uid/token/nws_id query-параметры, не меняя route path.
+- Логи `episode-list` подтверждают шесть сформированных EpisodeDto и `method=call`; `rjson_arg=False` означает, что Lampac штатно отдаёт HTML. Наличие ключа `rjson` в query не означает JSON-режим. `EmptyResult` после записи тела через `ContentTpl` штатен.
+- Следовательно, текущая точка локализации — между клиентским нажатием и входом HTTP GET `/lite/mirage/video` в action. Причина пока не установлена; HLS/Playwright ещё не достигнуты по имеющимся логам.
 
 ## Текущая реализация и границы
 
@@ -35,15 +38,13 @@
 
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: исправление динамической компиляции ResourceCache.
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: сквозная диагностика; CI #150 success на HEAD `bfa4afc`.
-- ВЫПОЛНЕНО И ПРОВЕРЕНО: статическая сверка базового контракта Lampac `BaseOnlineController` / `ContentTpl` и шаблонов в исходниках Lampac.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: статическая сверка базового контракта Lampac `BaseOnlineController` / `ContentTpl`, `EpisodeTpl` и клиентского обработчика `method=call`.
 - В ПРОЦЕССЕ: end-to-end проверка контракта Lampac → MirageTs → AllPlay → локальные HLS routes → Lampa/Tizen.
 - НЕ ВЫПОЛНЕНО: успешное воспроизведение на целевом Tizen.
 - НЕ ПОДТВЕРЖДЕНО: точная причина сообщения «Видео не найдено или повреждено».
 
 ## Следующий шаг
 
-1. Установить сборку MirageTs с HEAD `bfa4afc` и включить `debug: true`.
-2. Выполнить один тест: открыть проблемный сериал, выбрать сезон/эпизод и запустить воспроизведение.
-3. Передать полный блок `[Mirage]` от `index-request` до последнего события; не присылать токены, cookie, signed URL и другие секретные значения.
-4. Сопоставить последовательность `episode-list` → `content-tpl` → `video-request` → Playwright/AllPlay → `local-trans`/`local-ts` → `cache-wait`.
-5. Менять механизм получения ресурсов только после локализации отказа по фактическим логам.
+1. Не менять HLS/Playwright/cache logic до фиксации фактического HTTP-запроса.
+2. Для уже выполненного клика получить Network-запись или access log reverse proxy по `/lite/mirage/video` и `/lite/mirage/video.m3u8`: факт запроса, HTTP status, Initiator/источник и host/path; query values, cookie и токены скрыть.
+3. Если GET отсутствует в Network — исследовать клиентский обработчик/состояние Lampa Tizen. Если он есть в Network, но отсутствует в access log — проверить адрес/прокси/маршрутизацию. Если access log видит запрос, но action log отсутствует — проверять middleware/endpoint routing. Только после появления `video-request` продолжать Playwright/HLS диагностику.
