@@ -6,7 +6,7 @@
 
 - Основной репозиторий: https://github.com/smersh16/lampac-tizen-mods
 - Рабочая ветка: `fix/miragets-diag-lifecycle` (от `fix/miragets-resource-mapping`).
-- Последний кодовый commit: `298ffea96c7f19e0c07b8a13165702fec0c6af93` (fallback-загрузка HLS-ресурсов с фактическим типом APIRequestContextOptions). Предыдущие кодовые commits: `88123361beb82cdc159212d4a14f87f55ca38054`, `13ec84d046e965c4ece7386112efd94604dbb2d8`, `f92e967c6508070a368bf574b47d46628f540fe5`, `7b5e75fba018390249e80b03e6334554f7f5ffb1`. База feature branch: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`.
+- Последний кодовый commit: `4eabde6afb736861bb8352f0dba9380eee2f51ea` (fallback APIRequest timeout 10 секунд, с резервом времени для seek). Предыдущий кодовый commit: `298ffea96c7f19e0c07b8a13165702fec0c6af93`; более ранние: `88123361beb82cdc159212d4a14f87f55ca38054`, `13ec84d046e965c4ece7386112efd94604dbb2d8`, `f92e967c6508070a368bf574b47d46628f540fe5`, `7b5e75fba018390249e80b03e6334554f7f5ffb1`. База feature branch: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`.
 - Исследовательский репозиторий: https://github.com/smersh16/br
 - Исследовательская ветка: `main`
 - Подтверждённый HEAD исследовательского репозитория: `b22ceb53a8553feb71b0dc04079e6eaeeddc4452`
@@ -93,10 +93,12 @@
 Дополнительная проверка:
 - В исходниках Playwright подтверждено, что APIRequestContext, связанный с BrowserContext, использует cookie storage этого контекста и proxy из BrowserContext либо глобальных настроек браузера. Lampac создаёт BrowserContext с `proxy_data`.
 - Opaque media response после fallback дополнительно классифицируется по сигнатуре TS/fMP4; для fMP4 media fragment восстанавливается тип `video/iso.segment` и признак сегмента.
-- CI run `50311100397` завершился failure: MirageTs CS0246 — неверное имя Playwright options type. Исправлено в commit `298ffea96c7f19e0c07b8a13165702fec0c6af93`; новый CI run `50311488331` queued.
+- CI run `50311100397` завершился failure: MirageTs CS0246 — неверное имя Playwright options type. Исправлено в commit `298ffea96c7f19e0c07b8a13165702fec0c6af93`; CI run `50311488331` для этого commit завершился success. Для последнего code commit `4eabde6afb736861bb8352f0dba9380eee2f51ea` выполняется CI run `50311678183`.
 - Документационные commits: `925875d5d8a1f6b328e4303e01ae11d0bcfd96de`, `167e923a4e1120a68da9def02ebbc0aa604c6c5c`, `af7ef5e24b2e0b978e96f889484eaa1cd8737375`, `43b203312b5ff5b2af715359999d857f9e93c05b`.
 - После чтения тела fallback APIResponse освобождается через `DisposeAsync()`, чтобы не удерживать большие сегменты в памяти APIRequestContext.
 - Документация дополнена: commits `164f88a97d2ead19717a2827e1077eefaf264c46` и `af04f97e4fedf2945a3e4eee0381032c6e3e7ce8`.
 - В generated API Microsoft.Playwright подтверждена сигнатура `GetAsync(string, APIRequestContextOptions?)`; ошибка имени типа исправлена.
 - `IAPIResponse.DisposeAsync()` подтверждён исходниками Playwright и используется для освобождения тела ответа.
 - Статус: В ПРОЦЕССЕ; ожидается CI run `50311488331`, runtime-докачка CDN не проверена.
+- Fallback GET ограничен 10 секундами при локальном ожидании 20 секунд, чтобы после ошибки оставалось время для seek.
+- Runtime CDN-тест и проверка воспроизведения на Tizen не выполнены.
