@@ -35,6 +35,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackHeaders = new();
     static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackSessionHeaders = new(StringComparer.OrdinalIgnoreCase);
     static readonly ConcurrentDictionary<string, Lazy<Task<bool>>> resourceFallbackTasks = new();
+    static readonly ConcurrentDictionary<string, int> resourceSeekPositions = new();
 
     string CaptureTraceId()
     {
@@ -137,6 +138,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     resourceFallbackHeaders.Clear();
                     resourceFallbackSessionHeaders.Clear();
                     resourceFallbackTasks.Clear();
+            resourceSeekPositions.Clear();
                 }
                 catch { }
             }
@@ -842,15 +844,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     break;
             }
 
-            if (indexSeg > 0)
+            if (resourceSeekPositions.TryGetValue(resourceId, out int seek))
             {
-                int seek = (indexSeg * 6) - 10;
                 bool retrySeek = false;
-                bool shouldSeek = seek > 90 && page != null && TryReserveSeek(seek, out retrySeek);
+                bool shouldSeek = seek > 0 && page != null && TryReserveSeek(seek, out retrySeek);
                 if (shouldSeek)
                 {
                     seekAttempts++;
-                    Diag("cache-seek", $"resource={resourceId}; decision=request; segment_index={indexSeg}; seek_seconds={seek}; retry={retrySeek}; attempt={seekAttempts}");
+                    Diag("cache-seek", $"resource={resourceId}; decision=request; segment_index={indexSeg}; seek_seconds={seek}; timing_source=extinf; retry={retrySeek}; attempt={seekAttempts}");
                     try
                     {
                         await page.EvaluateAsync(@"() =>
@@ -862,11 +863,15 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     }
                     catch (Exception ex) { DiagException("cache-seek", ex); }
                 }
-                else if (seek > 90)
-                    Diag("cache-seek", $"resource={resourceId}; decision=skipped; segment_index={indexSeg}; seek_seconds={seek}; retry_cooldown_active={curenthsl.lastseek == seek}; page_available={page != null}");
-                await Task.Delay(4_000);
+                else if (seek > 0)
+                    Diag("cache-seek", $"resource={resourceId}; decision=skipped; segment_index={indexSeg}; seek_seconds={seek}; timing_source=extinf; retry_cooldown_active={curenthsl.lastseek == seek}; page_available={page != null}");
+                await Task.Delay(seek > 0 ? 4_000 : 1_000);
             }
-            else await Task.Delay(1_000);
+            else
+            {
+                Diag("cache-seek", $"resource={resourceId}; decision=skipped; reason=playlist_timing_unavailable; segment_index={indexSeg}");
+                await Task.Delay(1_000);
+            }
         }
         bool exists = System.IO.File.Exists(path);
         long bytes = exists ? new FileInfo(path).Length : 0;
@@ -1068,10 +1073,28 @@ public class MirageController : BaseOnlineController<ModuleConf>
         // Unsupported fMP4 cases (encryption/byte ranges) must remain on the byte-preserving route.
         bool routeThroughTs = tsMode && (!map.Success || canRemux);
         var sb = new StringBuilder();
+        double elapsedSeconds = 0;
+        double? pendingDuration = null;
 
         foreach (string raw in text.Split('\n'))
         {
             string line = raw.TrimEnd('\r');
+
+            if (line.StartsWith("#EXTINF:", StringComparison.Ordinal))
+            {
+                string durationText = line.Substring(8);
+                int comma = durationText.IndexOf(',');
+                if (comma >= 0)
+                    durationText = durationText.Substring(0, comma);
+
+                pendingDuration = double.TryParse(
+                    durationText,
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out double duration) && duration > 0
+                        ? duration
+                        : (double?)null;
+            }
             if (canRemux && line.StartsWith("#EXT-X-MAP"))
             {
                 var mm = Regex.Match(line, @"URI=""([^""]+)""");
@@ -1095,6 +1118,16 @@ public class MirageController : BaseOnlineController<ModuleConf>
             else if (line.Length > 0)
             {
                 string local = LocalResourceUri(line, playlistUrl, routeThroughTs);
+                if (pendingDuration.HasValue)
+                {
+                    string id = local.Substring(local.LastIndexOf('/') + 1);
+                    double prerollSeconds = Math.Min(4.0, pendingDuration.Value);
+                    int seek = Math.Max(0, (int)Math.Floor(elapsedSeconds - prerollSeconds));
+                    resourceSeekPositions[id] = seek;
+                    elapsedSeconds += pendingDuration.Value;
+                    pendingDuration = null;
+                }
+
                 if (canRemux)
                 {
                     string id = local.Substring(local.LastIndexOf('/') + 1);
