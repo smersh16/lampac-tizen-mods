@@ -779,7 +779,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (indexSeg > 0)
             {
                 int seek = (indexSeg * 6) - 10;
-                bool shouldSeek = seek > 90 && page != null && TryReserveSeek(seek, out bool retrySeek);
+                bool retrySeek = false;
+                bool shouldSeek = seek > 90 && page != null && TryReserveSeek(seek, out retrySeek);
                 if (shouldSeek)
                 {
                     seekAttempts++;
