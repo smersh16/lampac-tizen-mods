@@ -1638,7 +1638,7 @@ Git:
 - Связь `resourceId → seekSeconds` сохраняется при переписывании playlist и используется в `WaitCacheFile()`; вычисление по имени `seg-N` и константе 6 удалено.
 - Условие `seek > 90` заменено на `seek > 0`: иначе корректный seek 80s для четырёхсекундного плейлиста не выполнялся бы. Существующий cooldown `TryReserveSeek()` сохранён.
 - Карта очищается во всех четырёх местах, где очищается ResourceCache/session state: idle cleanup, replacement, initial-capture timeout и initialization exception.
-- При неизвестном временном начале (не-VOD playlist с ненулевым MEDIA-SEQUENCE), BYTERANGE, отсутствующем/некорректном EXTINF или URI без EXTINF seek mapping не создаётся/сбрасывается; старую эвристику fallback не используем.
+- При неизвестном временном начале (не-VOD playlist с ненулевым MEDIA-SEQUENCE), BYTERANGE, отсутствующем/некорректном EXTINF или URI без EXTINF seek mapping не создаётся/сбрасывается; устаревшая запись для соответствующего resource ID удаляется, старую эвристику fallback не используем.
 
 Ограничения:
 - Временная карта рассчитана на VOD либо playlist, для которого начало временной шкалы известно (нет MEDIA-SEQUENCE или sequence=0). Для sliding live playlist с ненулевым MEDIA-SEQUENCE без истории предыдущих сегментов абсолютная позиция не выводится.
@@ -1661,7 +1661,7 @@ Git:
 
 Git:
 - Ветка: `fix/miragets-diag-lifecycle`.
-- Кодовые commits: `cf6a3d614c69e33809b21da16e86c4a2ab2e0761`, `9101e852327f6a983a7b42936dc67339ea94ddf8`, `a4f362025adfefb2e4ff00fee194a980bd48f97d`.
+- Кодовые commits: `cf6a3d614c69e33809b21da16e86c4a2ab2e0761`, `9101e852327f6a983a7b42936dc67339ea94ddf8`, `a4f362025adfefb2e4ff00fee194a980bd48f97d`, `708b701876c1a92adb740c50baaa59c437949f5e`.
 - Документационные commits будут записаны после их публикации.
 
 Следующий шаг:
