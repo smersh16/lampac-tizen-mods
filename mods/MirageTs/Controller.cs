@@ -750,6 +750,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
         var timeout = TimeSpan.FromSeconds(20);
         int seekAttempts = 0;
         bool fallbackAttempted = false;
+        bool fallbackStartedWithoutHeaders = false;
+        bool fallbackRetriedWithHeaders = false;
         while (!System.IO.File.Exists(path) && sw.Elapsed < timeout)
         {
             if (!fallbackAttempted)
@@ -758,7 +760,19 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 if (sw.Elapsed < TimeSpan.FromSeconds(1))
                     await Task.Delay(TimeSpan.FromSeconds(1) - sw.Elapsed).ConfigureAwait(false);
 
+                fallbackStartedWithoutHeaders = !resourceFallbackHeaders.ContainsKey(resourceId);
                 if (await TryDownloadResource(resource, "cache_miss", CaptureTraceId()).ConfigureAwait(false))
+                    break;
+            }
+
+            // The first fallback can race the browser's upstream request. If that
+            // request later supplies its headers, retry once within this same wait.
+            if (fallbackStartedWithoutHeaders && !fallbackRetriedWithHeaders &&
+                resourceFallbackHeaders.ContainsKey(resourceId))
+            {
+                fallbackRetriedWithHeaders = true;
+                Diag("cache-fallback", $"retry; resource={resourceId}; trigger=headers_became_available");
+                if (await TryDownloadResource(resource, "headers_became_available", CaptureTraceId()).ConfigureAwait(false))
                     break;
             }
 
