@@ -28,6 +28,9 @@
 - Дополнительно прослежена клиентская цепочка Lampac 1.9.2: HTML .videos__item[data-json] разбирается через parseJsonDate; onEnter вызывает getFileUrl(item); для Tizen (не Apple) и method=call выполняется network.native(account(file.url)); ответ должен содержать url, после чего Lampa запускает плеер. MirageTs Video() формирует именно такой JSON через VideoTpl.ToJson("play", hls, ...). Контракт DTO и обработчика согласован.
 - Найдена более конкретная потенциальная проблема в адресации: Lampac CoreInit.Host(HttpContext) формирует абсолютные URL из Request.Host (либо listen.host / доверенного xhost), а не читает X-Forwarded-Host непосредственно. В логах MirageTs фактически сформированный URL начинается с приватного host 192.168.10.40. Если клиент Lampa обращается к Lampac через другой внешний hostname/HTTPS reverse proxy, EpisodeDto получает внутренний адрес, и запрос воспроизведения уходит не туда. Это сильная проверяемая гипотеза, но без конфигурации proxy/listen.host нельзя объявить доказанной.
 
+- Проверен глобальный Lampac WAF: при включённом WAF запросы до MVC могут завершаться раньше action. В стандартной конфигурации есть общий лимит `.*` = 50 запросов/сек на IP; MirageTs добавляет повышенный лимит только для `/lite/mirage/trans/` и `/lite/mirage/ts/`, но не для `/lite/mirage/video`. При срабатывании WAF возвращает HTTP 429 до `MirageController.Video`, поэтому `video-request` не появится. Это возможная ранняя точка отказа, но факта срабатывания по текущим логам нет.
+- `Staticache` также может завершить GET до action только при включённом совпадающем custom route и cache hit. Для `manually:true` без такого маршрута middleware пропускает запрос в MVC. Наличие такого custom route в конфигурации пользователя не подтверждено.
+
 ## Текущая реализация и границы
 
 - MirageTs регистрирует HTTP routes через ASP.NET Core controller и наследует `BaseOnlineController<ModuleConf>`.
@@ -50,5 +53,5 @@
 ## Следующий шаг
 
 1. Считать адресную гипотезу исключённой. Не менять listen.host и reverse-proxy ради этого симптома.
-2. Следующий анализ — входящий HTTP pipeline до action: Staticache custom routes/cache hit, WAF/middleware, маршрутизация и CORS/native request в Lampa. По имеющимся исходникам Lampa getFileUrl() вызывает network.native(account(file.url)); network.native в LampaC 1.9.2 выполняет GET с dataType=json, а ContentTo(VideoTpl.ToJson(...)) выставляет application/json. Контракт клиентского запроса и ответа согласован.
+2. Следующий анализ — входящий HTTP pipeline до action: прежде всего WAF global limit (50 req/s по IP) и Staticache custom route/cache hit; затем маршрутизация и CORS/native request в Lampa. По имеющимся исходникам Lampa getFileUrl() вызывает network.native(account(file.url)); network.native в LampaC 1.9.2 выполняет GET с dataType=json, а ContentTo(VideoTpl.ToJson(...)) выставляет application/json. Контракт клиентского запроса и ответа согласован.
 3. Не менять HLS/Playwright/cache logic до локализации причины, по которой запрос не доходит до action.
