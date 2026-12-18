@@ -33,6 +33,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static readonly object seekLocker = new();
     static DateTime lastSeekAt;
     static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackHeaders = new();
+    static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackSessionHeaders = new(StringComparer.OrdinalIgnoreCase);
     static readonly ConcurrentDictionary<string, Lazy<Task<bool>>> resourceFallbackTasks = new();
 
     string CaptureTraceId()
@@ -134,6 +135,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     MirageResourceCache.Clear();
                     resourceFallbackHeaders.Clear();
+                    resourceFallbackSessionHeaders.Clear();
                     resourceFallbackTasks.Clear();
                 }
                 catch { }
@@ -588,20 +590,86 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     #region cache helpers
-    static int RememberResourceRequestHeaders(string resourceId, IReadOnlyDictionary<string, string> source)
+    static string ResourceAuthority(string resourceUrl)
+    {
+        try { return new Uri(resourceUrl).GetLeftPart(UriPartial.Authority); }
+        catch { return null; }
+    }
+
+    static int RememberResourceRequestHeaders(string resourceId, string resourceUrl, IReadOnlyDictionary<string, string> source)
     {
         if (string.IsNullOrEmpty(resourceId) || source == null)
             return 0;
 
         var safe = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        string[] allowed = { "accept", "accept-language", "referer", "user-agent" };
+        string[] allowed = { "accept", "accept-language", "origin", "referer", "user-agent" };
         foreach (string name in allowed)
-            if (source.TryGetValue(name, out string value) && !string.IsNullOrWhiteSpace(value))
+        {
+            string value = source.FirstOrDefault(h => h.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
+            if (!string.IsNullOrWhiteSpace(value))
                 safe[name] = value;
+        }
 
         if (safe.Count > 0)
-            resourceFallbackHeaders[resourceId] = safe;
+        {
+            resourceFallbackHeaders.AddOrUpdate(resourceId, safe, (_, current) =>
+            {
+                var merged = new Dictionary<string, string>(current, StringComparer.OrdinalIgnoreCase);
+                foreach (var header in safe)
+                    merged[header.Key] = header.Value;
+                return merged;
+            });
+        }
+
+        var session = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in new[] { "origin", "referer" })
+            if (safe.TryGetValue(name, out string value))
+                session[name] = value;
+
+        string authority = ResourceAuthority(resourceUrl);
+        if (session.Count > 0 && !string.IsNullOrEmpty(authority))
+        {
+            resourceFallbackSessionHeaders.AddOrUpdate(authority, session, (_, current) =>
+            {
+                var merged = new Dictionary<string, string>(current, StringComparer.OrdinalIgnoreCase);
+                foreach (var header in session)
+                    merged[header.Key] = header.Value;
+                return merged;
+            });
+        }
+
         return safe.Count;
+    }
+
+    static bool TryGetFallbackHeaders(MirageResourceCache.Resource resource, out Dictionary<string, string> headers, out string source)
+    {
+        headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        bool resourceHeaders = resource != null && resourceFallbackHeaders.TryGetValue(resource.Id, out var remembered);
+        if (resourceHeaders)
+            foreach (var header in remembered)
+                headers[header.Key] = header.Value;
+
+        string authority = ResourceAuthority(resource?.Url);
+        bool sessionHeaders = !string.IsNullOrEmpty(authority) && resourceFallbackSessionHeaders.TryGetValue(authority, out var session);
+        if (sessionHeaders)
+            foreach (var header in session)
+                if (!headers.ContainsKey(header.Key))
+                    headers[header.Key] = header.Value;
+
+        source = resourceHeaders && sessionHeaders ? "resource+session" :
+            resourceHeaders ? "resource" : sessionHeaders ? "session" : "none";
+        return headers.Count > 0;
+    }
+
+    static bool HasFallbackContext(MirageResourceCache.Resource resource)
+    {
+        TryGetFallbackHeaders(resource, out var headers, out _);
+        bool hasOrigin = headers.ContainsKey("origin");
+        if (resource?.Extension == ".m4s")
+            return hasOrigin && headers.ContainsKey("referer");
+        if (IsPlaylist(resource) || resource?.Extension == ".mp4")
+            return hasOrigin;
+        return headers.Count > 0;
     }
 
     static bool TryReserveSeek(int seek, out bool retry)
@@ -657,12 +725,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 return false;
             }
 
-            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (resourceFallbackHeaders.TryGetValue(resource.Id, out var remembered))
-                foreach (var header in remembered)
-                    headers[header.Key] = header.Value;
-
-            Diag("cache-fallback", $"start; resource={resource.Id}; trigger={reason}; forwarded_headers={string.Join(",", headers.Keys)}", traceId);
+            TryGetFallbackHeaders(resource, out var headers, out string headerSource);
+            Diag("cache-fallback", $"start; resource={resource.Id}; trigger={reason}; header_source={headerSource}; forwarded_headers={string.Join(",", headers.Keys)}", traceId);
             var response = await currentPage.Context.APIRequest.GetAsync(
                 resource.Url,
                 new APIRequestContextOptions
@@ -760,7 +824,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 if (sw.Elapsed < TimeSpan.FromSeconds(1))
                     await Task.Delay(TimeSpan.FromSeconds(1) - sw.Elapsed).ConfigureAwait(false);
 
-                fallbackStartedWithoutHeaders = !resourceFallbackHeaders.ContainsKey(resourceId);
+                fallbackStartedWithoutHeaders = !HasFallbackContext(resource);
                 if (await TryDownloadResource(resource, "cache_miss", CaptureTraceId()).ConfigureAwait(false))
                     break;
             }
@@ -768,7 +832,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             // The first fallback can race the browser's upstream request. If that
             // request later supplies its headers, retry once within this same wait.
             if (fallbackStartedWithoutHeaders && !fallbackRetriedWithHeaders &&
-                resourceFallbackHeaders.ContainsKey(resourceId))
+                HasFallbackContext(resource))
             {
                 fallbackRetriedWithHeaders = true;
                 Diag("cache-fallback", $"retry; resource={resourceId}; trigger=headers_became_available");
@@ -1324,6 +1388,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
             MirageResourceCache.Clear();
             resourceFallbackHeaders.Clear();
+            resourceFallbackSessionHeaders.Clear();
             resourceFallbackTasks.Clear();
             lock (seekLocker) lastSeekAt = DateTime.MinValue;
 
@@ -1339,9 +1404,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (request.Method == "GET" &&
                         MirageResourceCache.TryGetByUrl(request.Url, out var registeredResource))
                     {
-                        int headerCount = RememberResourceRequestHeaders(registeredResource.Id, request.Headers);
+                        int headerCount = RememberResourceRequestHeaders(registeredResource.Id, registeredResource.Url, request.Headers);
                         PlayerDiag("network-request-headers",
-                            $"resource={registeredResource.Id}; captured={headerCount > 0}; header_count={headerCount}");
+                            $"resource={registeredResource.Id}; captured={headerCount > 0}; header_count={headerCount}; header_names={string.Join(",", request.Headers.Keys.Where(k => new[] { "accept", "accept-language", "origin", "referer", "user-agent" }.Contains(k, StringComparer.OrdinalIgnoreCase)))}");
                     }
 
                     bool relevant = (request.Method == "POST" && request.Url.Contains("/movies/")) ||
@@ -1557,7 +1622,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     var resource = mediaLike ? MirageResourceCache.Register(response.Url, contentType) : null;
                     if (resource != null)
-                        RememberResourceRequestHeaders(resource.Id, response.Request.Headers);
+                        RememberResourceRequestHeaders(resource.Id, resource.Url, response.Request.Headers);
 
                     if (init.debug)
                         PlayerDiag("network", $"GET {SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
