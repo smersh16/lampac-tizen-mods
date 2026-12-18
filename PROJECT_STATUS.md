@@ -292,3 +292,47 @@
 Подготовить минимальный parser/mapping для диагностики `EXTINF`, `MEDIA-SEQUENCE`, `DISCONTINUITY-SEQUENCE`, `DISCONTINUITY`, `BYTERANGE`, `MAP`, `EXT-X-START` и identity rendition. Логировать также фактический seek position и связь последующего browser request с resource ID. Query strings, токены, cookie и значения заголовков в лог не писать.
 
 Код не менялся; текущая формула seek и HLS response rewrite не изменялись.
+
+
+## Актуальное дополнение — разбор поздней части lampac_logs-3.txt (2026-12-18)
+
+Проверенные источники:
+- `smersh16/br:main` HEAD: `42f456830fbca0a7482ccd7e9cfe2c941a8a4b69`.
+- `mirage/lampac_logs-3.txt`, blob SHA `76e1c00ee4d71888542af3546b5510dc366f658f`.
+- Рабочая ветка `fix/miragets-diag-lifecycle`, HEAD до этой записи: `bced52c9365bad1dd455aa897216b73813682705`.
+- Код `Controller.cs` не менялся.
+
+### Новые подтверждённые результаты
+
+1. **Сегмент 22 / исходная сессия 890571**
+   - Сегменты 17–21: fallback CDN 200 и local-trans 200.
+   - Целевой resource `d084...` (segment_index=22): fallback с Origin + Referer получил 403 до seek.
+   - После seek браузер запросил другой resource `85ffe...`, который получил 200 и был сохранён; следующий `07105...` получил 403.
+   - Затем HLS переключался на резервные URL: один manifest вернул 403, другой host `reserve-stream.com` вернул 200 и последующие сегменты сохранялись.
+   - Следовательно, это выборочный отказ конкретных URI, а не доказанная недоступность всего host. Точная причина 403 неизвестна.
+
+2. **Новые player sessions 890537 и 890547**
+   - Для каждого `id_file` проверены три manifest URL на host-кандидатах userplay, play-revers и reserve-stream.
+   - Все три manifest response в каждой сессии вернули HTTP 403.
+   - В обоих случаях: `master_present=false`, `captured_resources=0`; по истечении 15 секунд `initial_capture_timeout`, session invalidated, HTTP 503.
+   - Это ожидаемый защитный путь при отсутствии успешного HLS manifest, а не самостоятельная первичная ошибка lifecycle.
+
+3. **Счётчики и lifecycle**
+   - `mediaResponses=3` соответствует трём обработанным media-like manifest responses; в этих двух сессиях все они были HTTP 403.
+   - `requestFailures=3` не означает три CDN 403: Playwright RequestFailed считает и намеренно aborted служебные XHR/fetch POST к исключённым endpoint. CDN status фиксируется отдельно в `network-response`.
+   - При replacement сессии 890537 предыдущая страница была закрыта; callback старой сессии получил `TargetClosedException` / `page_unavailable`. Это эффект закрытия заменённой страницы, не `ObjectDisposedException`/TraceIdentifier.
+   - В log3 не найдено `ObjectDisposedException` или ошибки `TraceIdentifier`.
+
+### Текущий статус
+
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: разбор двух поздних `initial_capture_timeout` по runtime log и исходному коду.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: подтверждено, что timeout следует за тремя HTTP 403 manifest responses и нулём сохранённых ресурсов.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: lifecycle invalidation после replacement/timeout соответствует наблюдаемому поведению.
+- НЕ ПОДТВЕРЖДЕНО: точная внутренняя причина выборочных 403 для сегмента 22 и manifest URL в сессиях 890537/890547.
+- НЕ ПОДТВЕРЖДЕНО: почему в последовательности появились разные id_file; лог сам по себе не связывает их с конкретными пользовательскими действиями.
+- Код, HLS rewrite, ResourceCache identity и seek formula не менялись.
+- Новая сборка/runtime проверка не выполнялись, поскольку код не менялся.
+
+### Следующий шаг
+
+Продолжить сопоставление наблюдаемых 403 с уже сохранёнными результатами CDN исследований и исходными данными запросов, если они присутствуют в репозитории. Не повторять A/B матрицу Origin/Referer. Если подписанные URI и значения заголовков отсутствуют в имеющихся артефактах, оставить причину 403 как неустановленную. Не начинать новый parser/mapping этап без конкретного обоснования.
