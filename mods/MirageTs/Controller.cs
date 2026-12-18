@@ -138,7 +138,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     resourceFallbackHeaders.Clear();
                     resourceFallbackSessionHeaders.Clear();
                     resourceFallbackTasks.Clear();
-            resourceSeekPositions.Clear();
+                    resourceSeekPositions.Clear();
                 }
                 catch { }
             }
@@ -1073,6 +1073,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
         // Unsupported fMP4 cases (encryption/byte ranges) must remain on the byte-preserving route.
         bool routeThroughTs = tsMode && (!map.Success || canRemux);
         var sb = new StringBuilder();
+        var mediaSequenceMatch = Regex.Match(text, @"(?m)^#EXT-X-MEDIA-SEQUENCE:(\d+)");
+        bool isVod = Regex.IsMatch(text, @"(?m)^#EXT-X-PLAYLIST-TYPE:VOD\s*$");
+        bool hasByteRanges = text.Contains("#EXT-X-BYTERANGE", StringComparison.Ordinal);
+        bool timingOriginKnown = isVod || !mediaSequenceMatch.Success ||
+            (long.TryParse(mediaSequenceMatch.Groups[1].Value, out long mediaSequence) && mediaSequence == 0);
+        bool canMapSeekTiming = timingOriginKnown && !hasByteRanges;
         double elapsedSeconds = 0;
         double? pendingDuration = null;
 
@@ -1120,10 +1126,16 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 string local = LocalResourceUri(line, playlistUrl, routeThroughTs);
                 if (pendingDuration.HasValue)
                 {
-                    string id = local.Substring(local.LastIndexOf('/') + 1);
-                    double prerollSeconds = Math.Min(4.0, pendingDuration.Value);
-                    int seek = Math.Max(0, (int)Math.Floor(elapsedSeconds - prerollSeconds));
-                    resourceSeekPositions[id] = seek;
+                    var resourceMatch = Regex.Match(local, @"/lite/mirage/(?:ts|trans)/([^/?#]+)$");
+                    if (resourceMatch.Success && canMapSeekTiming)
+                    {
+                        double prerollSeconds = Math.Min(4.0, pendingDuration.Value);
+                        int seek = Math.Max(0, (int)Math.Floor(elapsedSeconds - prerollSeconds));
+                        resourceSeekPositions[resourceMatch.Groups[1].Value] = seek;
+                    }
+                    else if (resourceMatch.Success)
+                        resourceSeekPositions.TryRemove(resourceMatch.Groups[1].Value, out _);
+
                     elapsedSeconds += pendingDuration.Value;
                     pendingDuration = null;
                 }
@@ -1436,6 +1448,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             resourceFallbackHeaders.Clear();
             resourceFallbackSessionHeaders.Clear();
             resourceFallbackTasks.Clear();
+            resourceSeekPositions.Clear();
             lock (seekLocker) lastSeekAt = DateTime.MinValue;
 
             page = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
@@ -1802,6 +1815,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 resourceFallbackHeaders.Clear();
                 resourceFallbackSessionHeaders.Clear();
                 resourceFallbackTasks.Clear();
+                resourceSeekPositions.Clear();
                 PlayerDiag("player-session", "invalidated; reason=initial_capture_timeout");
                 return default;
             }
@@ -1831,6 +1845,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             resourceFallbackHeaders.Clear();
             resourceFallbackSessionHeaders.Clear();
             resourceFallbackTasks.Clear();
+            resourceSeekPositions.Clear();
             PlayerDiag("player-session", "invalidated; reason=initialization_exception");
             return default;
         }
