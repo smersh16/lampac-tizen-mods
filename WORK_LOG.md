@@ -1557,3 +1557,68 @@ Git:
 
 Следующий шаг:
 Определить точечный диагностический parser/mapping для media playlist и ресурсных URI. До реализации проверить все влияющие на временную шкалу HLS директивы: `EXTINF`, `MEDIA-SEQUENCE`, `DISCONTINUITY-SEQUENCE`, `DISCONTINUITY`, `BYTERANGE`, `MAP`, `EXT-X-START`, а также master playlist/rendition identity. После этого согласовать минимальный кодовый diff и тесты.
+
+
+## [2026-12-18] — Повторный разбор поздних событий lampac_logs-3.txt
+
+Цель:
+Завершить анализ оставшейся части последнего runtime-лога, особенно двух событий `initial_capture_timeout`, и отделить причины CDN 403 от lifecycle cleanup и служебных сетевых ошибок.
+
+Источники и состояние на момент проверки:
+- `smersh16/br:main` HEAD: `42f456830fbca0a7482ccd7e9cfe2c941a8a4b69`.
+- `mirage/lampac_logs-3.txt`, blob SHA: `76e1c00ee4d71888542af3546b5510dc366f658f`, 121,258 символов.
+- `smersh16/lampac-tizen-mods:fix/miragets-diag-lifecycle` HEAD: `bced52c9365bad1dd455aa897216b73813682705`.
+- `mods/MirageTs/Controller.cs`, blob SHA: `47c238494d003ef2b730b3aaca6912ed266d47ab`.
+- `mods/MirageTs/ResourceCache.cs`, blob SHA: `36b5b35f0580ced2340bbba938ed2a360bb2b8db`.
+- `PROJECT_STATUS.md`, blob SHA до этой записи: `75c0ea501cf200575736840cd71c5f87d21eb344`.
+- `WORK_LOG.md`, blob SHA до этой записи: `4898417f915f17954dbb2d94f1b701408faa3fbc`.
+
+Выполнено:
+- Повторно прослежена основная сессия `id_file=890571`, trace `0HNQT556ADBP7:00000001`, и локальные запросы trace `0HNQT556ADBOC:00000001`.
+- Подтверждено: сегменты 17–21 в локальном cache miss были восстановлены fallback-запросами с Origin + Referer, CDN вернул 200, local-trans вернул 200.
+- Для сегмента 22 (`d084...`) fallback с теми же переданными заголовками получил 403 до вызова seek. После seek браузер запросил другие URI/resource IDs: `85ffe...` получил 200 и был сохранён (7,199,741 bytes), следующий `07105...` получил 403. Затем HLS переключался на другие playlist URL: один host `play-revers.live` вернул 403, а `reserve-stream.com` вернул master/media playlist 200; последующие сегменты с этого host сохранялись. Следовательно, отказ сегмента 22 не означает, что весь исходный host или все резервные источники были недоступны.
+- В 17:12:47.830 начался новый Video запрос `id_file=890537`; `goMovie()` штатно инвалидировал предыдущую player session (reason=replacement), закрыл старую страницу и очистил ResourceCache. Сразу после закрытия старой страницы callback старой сессии получил `TargetClosedException` / `page_unavailable` при чтении тела ресурса. Это следствие закрытия заменённой страницы, а не `ObjectDisposedException` от HttpContext и не доказательство ошибки нового lifecycle.
+- Для `id_file=890537` браузер запросил три HLS manifest URL с разных host-кандидатов: `userplay.live`, `play-revers.live`, `reserve-stream.com`. Все три получили HTTP 403. Успешного playlist response не было, `master_present=false`, `captured_resources=0`; ожидание 15 секунд завершилось `initial_capture_timeout`, session была инвалидирована, endpoint вернул 503.
+- Для `id_file=890547` повторился тот же сценарий: три manifest URL (userplay, play-revers, reserve-stream) получили HTTP 403; `master_present=false`, `captured_resources=0`; после 15 секунд — `initial_capture_timeout`, invalidation и HTTP 503.
+- Проверен код `goMovie()`: `mediaResponses` увеличивается для media-like GET до проверки HTTP status; поэтому значение 3 в обоих timeout-событиях соответствует трём обработанным manifest responses, в данном случае трём 403. `masterResourceId` присваивается только после успешного response/body processing.
+- Проверен счётчик `requestFailures`: он увеличивается в Playwright `RequestFailed` для всех релевантных запросов, включая XHR/fetch. В этих запусках в логах видны намеренно aborted служебные POST-запросы к исключённым endpoint (включая telemetry/stat endpoints); поэтому `request_failures=3` нельзя трактовать как число CDN manifest 403. CDN HTTP 403 фиксируются отдельными `network-response ... status=403`.
+- Поиск по актуальному `lampac_logs-3.txt` не выявил `ObjectDisposedException` или ошибки `TraceIdentifier`.
+
+Фактические выводы:
+- Два `initial_capture_timeout` — ожидаемый результат защитного таймаута, когда все три доступных в ответе источника не дают успешного HLS manifest. Timeout не является первичной причиной отказа; первичное наблюдаемое событие — HTTP 403 от всех трёх manifest URL в каждой из двух новых player sessions.
+- Lifecycle invalidation после timeout работает по назначению: не оставляет предыдущий HLS/resource cache доступным как будто он относится к новому `id_file`.
+- `TargetClosedException` старой сессии после replacement — отдельный ожидаемый эффект закрытия страницы; callback перехватывает исключение и фиксирует `page_unavailable`.
+- Для сегмента 22 наблюдается выборочный отказ: fallback на целевой URI дал 403, browser retry другого URI на том же host дал 200, следующий URI дал 403, а последующий резервный host смог отдавать playlist и сегменты. Это согласуется с resource/URL-specific отказом, но не устанавливает его внутреннюю причину.
+- В логе фиксируются только имена заголовков, не их значения; query/path секретных URL редактируются. Поэтому из этого лога нельзя доказать, какое именно условие CDN вызвало каждый 403. Ранее выполненные A/B тесты Origin/Referer не повторялись.
+
+Не установлено:
+- Почему CDN отклоняет три manifest URL в сессиях `890537` и `890547`, хотя browser requests отправляются с обычным набором заголовков; лог не содержит значений заголовков и подписанных URI.
+- Почему конкретный URI сегмента 22 получил 403, тогда как другой URI того же host вскоре получил 200.
+- Связь между разными `id_file` и пользовательскими действиями вне показанной последовательности запросов; не делать вывод, что это автоматически retries одного и того же эпизода.
+
+Изменённые файлы:
+- На этапе анализа код не менялся.
+- Документационная запись добавлена в `WORK_LOG.md` и краткий актуальный статус — в `PROJECT_STATUS.md`.
+
+Проверки:
+- Повторно прочитаны log3, текущие Git refs, Controller.cs, ResourceCache.cs и существующая документация.
+- Сверены обработчики `page.RequestFailed`, `page.Response`, счётчики `mediaResponses/requestFailures/capturedResources` и timeout/invalidation path.
+- Новая сборка и runtime-тест не выполнялись; код не изменялся.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: разбор причин двух `initial_capture_timeout` по runtime log и коду.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: lifecycle invalidation после replacement/timeout согласуется с наблюдаемыми событиями.
+- НЕ ПОДТВЕРЖДЕНО: внутренняя причина CDN 403 для сегмента 22 и manifest URL в сессиях 890537/890547.
+- НЕ ПОДТВЕРЖДЕНО: пользовательская причина последовательного появления разных `id_file`.
+
+Git:
+- Рабочая ветка: `fix/miragets-diag-lifecycle`.
+- HEAD до документационной записи: `bced52c9365bad1dd455aa897216b73813682705`.
+- Исследовательский HEAD: `smersh16/br:main` — `42f456830fbca0a7482ccd7e9cfe2c941a8a4b69`.
+- Код не изменялся.
+
+Следующий шаг:
+Сопоставить 403 manifest/segment ответы с уже имеющимися результатами пользовательских CDN A/B исследований и данными исходных запросов, если они сохранены в репозитории. Не повторять матрицу Origin/Referer и не возвращаться к проектированию parser/mapping без конкретного нового факта. При отсутствии значений подписанных URI/заголовков в артефактах причина 403 остаётся неустановленной.
+
+Документация:
+- Эта запись фиксирует фактические события log3; исторические записи о более раннем состоянии оставлены без переписывания.
