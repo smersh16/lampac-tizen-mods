@@ -1,4 +1,7 @@
 using Microsoft.AspNetCore.Http;
+using System;
+using System.Linq;
+using System.Threading.Tasks;
 using Shared.Models.Base;
 using Shared.Models.Events;
 using Shared.Models.Module;
@@ -12,6 +15,35 @@ namespace Mirage;
 public class ModInit : IModuleLoaded, IModuleOnline
 {
     public static ModuleConf conf;
+
+    static bool MiddlewareDiagnostic(bool first, EventMiddleware e)
+    {
+        if (conf?.debug != true)
+            return true;
+
+        var context = e.httpContext;
+        string path = context.Request.Path.Value ?? string.Empty;
+        if (!path.StartsWith("/lite/mirage/video", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var requestInfo = context.Features.Get<RequestModel>();
+        string queryKeys = string.Join(",", context.Request.Query.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase));
+        string endpoint = context.GetEndpoint()?.DisplayName ?? "none";
+        string stage = first ? "first-module" : "second-module";
+
+        Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][{context.TraceIdentifier}][pipeline] stage={stage}; method={context.Request.Method}; path={path}; query_keys={queryKeys}; endpoint={endpoint}; local_ip={requestInfo?.IsLocalIp}; local_request={requestInfo?.IsLocalRequest}; anonymous={requestInfo?.IsAnonymousRequest}; user_present={requestInfo?.user != null}");
+
+        if (first)
+        {
+            context.Response.OnCompleted(() =>
+            {
+                Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][{context.TraceIdentifier}][pipeline] response; status={context.Response.StatusCode}; content_type={context.Response.ContentType ?? "unset"}; content_length={context.Response.ContentLength?.ToString() ?? "unknown"}");
+                return Task.CompletedTask;
+            });
+        }
+
+        return true;
+    }
 
     public List<ModuleOnlineItem> Invoke(HttpContext httpContext, RequestModel requestInfo, string host, OnlineEventsModel args)
     {
@@ -28,12 +60,15 @@ public class ModInit : IModuleLoaded, IModuleOnline
     {
         updateConf();
         EventListener.UpdateInitFile += updateConf;
+        EventListener.Middleware -= MiddlewareDiagnostic;
+        EventListener.Middleware += MiddlewareDiagnostic;
         EventListener.OnlineApiQuality += onlineApiQuality;
     }
 
     public void Dispose()
     {
         EventListener.UpdateInitFile -= updateConf;
+        EventListener.Middleware -= MiddlewareDiagnostic;
         EventListener.OnlineApiQuality -= onlineApiQuality;
     }
 
