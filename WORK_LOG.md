@@ -600,3 +600,47 @@ Git verification after the 2026-12-18 documentation update:
 
 Следующий шаг:
 Нужен Call Stack/Initiator конкретного POST при переключении аудио; особенно важно отличить timer callback от UI selector/lifecycle caller. Не требуется повторять анализ WS handler.
+
+
+## 2026-12-18 — Аудит текущего MirageTs против AllPlay Player 2
+
+**Цель:** сопоставить актуальную реализацию MirageTs с фактическим AllPlay bundle и определить конкретный минимальный участок исправления.
+
+**Выполнено:**
+- Проверены репозиторий, рабочая ветка и HEAD `test/kinogo-fun-datavex`: `f5b3df44faab209a45a5b7a50d25da90d05154c4`.
+- Прочитаны README, PROJECT_STATUS, WORK_LOG, DATAVEX_SPIKE, README модуля и исходники `Controller.cs`, `ModuleConf.cs`, `ModInit.cs`, `Remux.cs`.
+- Проверен актуальный `smersh16/br/main`: HEAD `b22ceb53a8553feb71b0dc04079e6aeeddc4452`; получен `mirage/app.56333d54.js`, blob `f865ec626c855eeaf238e1ca28ffad8ac129602e`, длина 802026 символов.
+- Подтверждено наличие в актуальном bundle AllPlay HLS/token/WebSocket flow, `audiochange`/`qualitychange`, POST `/bnsi/movies/{id}` и статистического `/stat`.
+- Прослежено текущее кеширование: response handler выбирает ресурсы по расширению URL и записывает тело под `Path.GetFileName(AbsolutePath)`; локальные маршруты и playlist rewrite также используют basename.
+- Сопоставлено с сохранённым `source/sample_Response`: у подписанных HLS URL общий basename `master.m3u8` при разных opaque path; конфигурация включает несколько дорожек/качеств и альтернативные CDN.
+- Проверены сохранённые HLS-наблюдения: child playlist `index-f1-v1-a1.m3u8`, init MP4 и media `.m4s`; эти расширения текущий код распознаёт.
+- Проверен GitHub Actions run #118 для исходного HEAD: `success`.
+
+**Изменённые файлы:**
+- `mods/MirageTs/DATAVEX_SPIKE.md` — добавлены результаты аудита, ограничения и предлагаемое направление исправления.
+- `PROJECT_STATUS.md` — обновлены подтверждённый статус и следующий шаг.
+- `WORK_LOG.md` — добавлена запись аудита.
+
+**Фактические результаты:**
+- Уже реализованный Playwright flow сохраняет браузерную среду AllPlay, в которой работают upstream headers и WebSocket token refresh.
+- Основной подтверждённый дефект архитектуры кеша: basename не является уникальным ключом для подписанных upstream ресурсов; разные URI могут перезаписывать один cache file.
+- URL без расширения не распознаётся текущим media capture, поскольку классификация по Content-Type отсутствует.
+- `/stat` — telemetry; нет оснований считать его источником HLS URL или token refresh.
+- Само по себе наличие этого дефекта ещё не подтверждает, что он является единственной причиной конкретного playback failure.
+
+**Обнаруженные проблемы / ограничения:**
+- Нет runtime end-to-end проверки MirageTs на целевом устройстве.
+- Не проверены Range/seek, смена качества и аудио через локальный прокси.
+- Для конкретного opaque URL без расширения не сопоставлен Content-Type.
+- Сохранённый `sample_Response` не приравнивается автоматически к конкретной текущей сессии.
+
+**Принятые решения:**
+- Не переписывать AllPlay WebSocket и не имитировать `/stat`: использовать существующий Playwright context, пока он обеспечивает token refresh.
+- Не сохранять токены, session IDs, подписанные URL или query-параметры.
+- Для исправления рассматривать in-memory URL-to-resource mapping, MIME-aware capture и HLS URI rewriting вместо простого добавления расширений.
+- Исходный код MirageTs в этом этапе не менялся; реализация mapper требует отдельного согласования.
+
+**Статус:** ВЫПОЛНЕНО И ПРОВЕРЕНО — аудит текущего кода и подтверждение cache identity gap. В ПРОЦЕССЕ — согласование минимального изменения. НЕ ВЫПОЛНЕНО — исправление и runtime playback validation.
+
+**Git до записи:** ветка `test/kinogo-fun-datavex`, HEAD `f5b3df44faab209a45a5b7a50d25da90d05154c4`. Сборка исходного HEAD: GitHub Actions run `50226206965`, success.
+**Следующий шаг:** после согласования заменить basename-based cache на in-memory URL identity mapping и переписывать HLS URI в локальные IDs; затем проверить build, Range/seek и playback на Tizen.
