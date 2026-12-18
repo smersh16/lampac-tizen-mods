@@ -30,16 +30,31 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static (string hls, long id_file, string token_movie, int lastseek, DateTime lastreq) curenthsl = new();
     static object locker = new();
 
-    void Diag(string stage, string message)
+    string CaptureTraceId()
     {
-        if (init?.debug != true) return;
-        Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][{HttpContext?.TraceIdentifier}][{stage}] {message}");
+        try { return HttpContext?.TraceIdentifier ?? "-"; }
+        catch { return "detached"; }
     }
 
-    void DiagException(string stage, Exception ex)
+    void Diag(string stage, string message, string traceId = null)
     {
-        if (init?.debug != true || ex == null) return;
-        Diag(stage, $"exception={ex.GetType().Name}; message={SafeDiagnosticText(ex.Message)}");
+        try
+        {
+            if (init?.debug != true) return;
+            string id = string.IsNullOrEmpty(traceId) ? CaptureTraceId() : traceId;
+            Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][{id}][{stage}] {message}");
+        }
+        catch { }
+    }
+
+    void DiagException(string stage, Exception ex, string traceId = null)
+    {
+        try
+        {
+            if (init?.debug != true || ex == null) return;
+            Diag(stage, $"exception={ex.GetType().Name}; message={SafeDiagnosticText(ex.Message)}", traceId);
+        }
+        catch { }
     }
 
     static string SafeDiagnosticText(string value)
@@ -512,6 +527,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     [Route("lite/mirage/video.m3u8")]
     async public Task<ActionResult> Video(long id_file, string token_movie, bool play, string ts = null)
     {
+        string traceId = CaptureTraceId();
         Diag("video-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; id_file={id_file}; token_movie_present={!string.IsNullOrEmpty(token_movie)}; play={play}; ts_override={ts ?? "default"}");
         bool blocked = await IsRequestBlocked(rch: false);
         Diag("video-request", $"blocked={blocked}");
@@ -540,7 +556,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         else
         {
             Diag("video", "starting Playwright player");
-            hls = await goMovie($"{init.linkhost}/?token_movie={token_movie}&token={init.token}", id_file, uhd);
+            hls = await goMovie($"{init.linkhost}/?token_movie={token_movie}&token={init.token}", id_file, uhd, traceId);
             if (hls == null) { Diag("video", "failed: player did not capture HLS"); return OnError(); }
             Diag("video", "player returned HLS");
 
@@ -980,21 +996,25 @@ public class MirageController : BaseOnlineController<ModuleConf>
     [Route("lite/mirage/datavex/probe")]
     async public Task<ActionResult> DatavexProbe(long id)
     {
+        string traceId = CaptureTraceId();
         if (!init.debug || id <= 0)
             return NotFound();
 
         if (await IsRequestBlocked(rch: false))
             return badInitMsg;
 
+        void ProbeDiag(string stage, string message) => Diag(stage, message, traceId);
+        void ProbeDiagException(string stage, Exception ex) => DiagException(stage, ex, traceId);
+
         var responses = new List<JObject>();
         IPage probePage = null;
 
         try
         {
-            Diag("datavex-probe", $"start; embed_id={id}");
+            ProbeDiag("datavex-probe", $"start; embed_id={id}");
             var browser = new PlaywrightBrowser();
             probePage = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
-            Diag("datavex-probe", $"page_created={probePage != null}");
+            ProbeDiag("datavex-probe", $"page_created={probePage != null}");
             if (probePage == null)
                 return StatusCode(503);
 
@@ -1016,7 +1036,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
                         contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
 
-                    Diag("datavex-probe", $"response; host={uri.Host}; media={mediaLike}; status={response.Status}; content_type={contentType}");
+                    ProbeDiag("datavex-probe", $"response; host={uri.Host}; media={mediaLike}; status={response.Status}; content_type={contentType}");
                     if (mediaLike)
                     {
                         lock (responses)
@@ -1037,18 +1057,18 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { ProbeDiagException("datavex-probe-response", ex); }
             };
 
             PlaywrightBase.GotoAsync(probePage, $"https://api.datavex.ws/embed/movie/{id}");
-            Diag("datavex-probe", "collecting network responses for 15 seconds");
+            ProbeDiag("datavex-probe", "collecting network responses for 15 seconds");
             await Task.Delay(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
 
             JArray result;
             lock (responses)
                 result = new JArray(responses);
 
-            Diag("datavex-probe", $"completed; media_responses={result.Count}");
+            ProbeDiag("datavex-probe", $"completed; media_responses={result.Count}");
             return Content(new JObject
             {
                 ["embed_id"] = id,
@@ -1058,7 +1078,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         }
         catch (Exception ex)
         {
-            DiagException("datavex-probe", ex);
+            ProbeDiagException("datavex-probe", ex);
             return StatusCode(502);
         }
         finally
@@ -1112,10 +1132,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     #region goMovie
-    async Task<string> goMovie(string uri, long id_file, bool uhd)
+    async Task<string> goMovie(string uri, long id_file, bool uhd, string traceId)
     {
+        void PlayerDiag(string stage, string message) => Diag(stage, message, traceId);
+        void PlayerDiagException(string stage, Exception ex) => DiagException(stage, ex, traceId);
+
         var movieStarted = Stopwatch.StartNew();
-        Diag("player", $"start; id_file={id_file}; uhd={uhd}; endpoint={SafeEndpoint(uri)}");
+        PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; endpoint={SafeEndpoint(uri)}");
         try
         {
             var browser = new PlaywrightBrowser();
@@ -1126,8 +1149,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
             MirageResourceCache.Clear();
 
             page = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
-            if (page == null) { Diag("player", "page creation failed"); return default; }
-            Diag("player", "page created");
+            if (page == null) { PlayerDiag("player", "page creation failed"); return default; }
+            PlayerDiag("player", "page created");
             int requestEvents = 0, requestFailures = 0, mediaResponses = 0, capturedResources = 0, moviePostResponses = 0;
 
             page.Request += (_, request) =>
@@ -1141,9 +1164,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         request.ResourceType == "xhr" || request.ResourceType == "fetch";
                     if (!relevant) return;
                     Interlocked.Increment(ref requestEvents);
-                    Diag("network-request", $"method={request.Method}; endpoint={SafeEndpoint(request.Url)}; resource={request.ResourceType}; post_data_present={request.PostData != null}");
+                    PlayerDiag("network-request", $"method={request.Method}; endpoint={SafeEndpoint(request.Url)}; resource={request.ResourceType}; post_data_present={request.PostData != null}");
                 }
-                catch (Exception ex) { DiagException("network-request", ex); }
+                catch (Exception ex) { PlayerDiagException("network-request", ex); }
             };
 
             page.RequestFailed += (_, request) =>
@@ -1157,30 +1180,46 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         request.ResourceType == "xhr" || request.ResourceType == "fetch";
                     if (!relevant) return;
                     Interlocked.Increment(ref requestFailures);
-                    Diag("network-failed", $"method={request.Method}; endpoint={SafeEndpoint(request.Url)}; resource={request.ResourceType}; failure={SafeDiagnosticText(request.Failure)}");
+                    PlayerDiag("network-failed", $"method={request.Method}; endpoint={SafeEndpoint(request.Url)}; resource={request.ResourceType}; failure={SafeDiagnosticText(request.Failure)}");
                 }
-                catch (Exception ex) { DiagException("network-failed", ex); }
+                catch (Exception ex) { PlayerDiagException("network-failed", ex); }
             };
 
-            page.PageError += (_, error) => Diag("player-page-error", SafeDiagnosticText(error));
+            page.PageError += (_, error) =>
+            {
+                try { PlayerDiag("player-page-error", SafeDiagnosticText(error)); }
+                catch (Exception ex) { PlayerDiagException("player-page-error", ex); }
+            };
             page.Console += (_, message) =>
             {
-                if (message.Type == "error" || message.Type == "warning")
-                    Diag("player-console", $"type={message.Type}; message={SafeDiagnosticText(message.Text)}");
+                try
+                {
+                    if (message.Type == "error" || message.Type == "warning")
+                        PlayerDiag("player-console", $"type={message.Type}; message={SafeDiagnosticText(message.Text)}");
+                }
+                catch (Exception ex) { PlayerDiagException("player-console", ex); }
             };
             page.FrameNavigated += (_, frame) =>
             {
-                if (frame == page.MainFrame)
-                    Diag("player-navigation", $"main_frame={SafeEndpoint(frame.Url)}");
+                try
+                {
+                    if (frame == page.MainFrame)
+                        PlayerDiag("player-navigation", $"main_frame={SafeEndpoint(frame.Url)}");
+                }
+                catch (Exception ex) { PlayerDiagException("player-navigation", ex); }
             };
-            page.WebSocket += (_, socket) => Diag("player-websocket", $"opened; endpoint={SafeEndpoint(socket.Url)}");
+            page.WebSocket += (_, socket) =>
+            {
+                try { PlayerDiag("player-websocket", $"opened; endpoint={SafeEndpoint(socket.Url)}"); }
+                catch (Exception ex) { PlayerDiagException("player-websocket", ex); }
+            };
 
             await page.RouteAsync("**/*", async route =>
             {
                 try
                 {
                     if (init.debug && (route.Request.Url.Contains("datavex") || route.Request.Url.Contains("kinogo-fun") || route.Request.Url.Contains("/movies/")))
-                        Diag("route", $"{route.Request.Method} {SafeEndpoint(route.Request.Url)} resource={route.Request.ResourceType}");
+                        PlayerDiag("route", $"{route.Request.Method} {SafeEndpoint(route.Request.Url)} resource={route.Request.ResourceType}");
 
                     if (route.Request.Url.Contains("kinogo-fun.tv"))
                     {
@@ -1209,7 +1248,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                         string body = await fetchResponse.TextAsync().ConfigureAwait(false);
                         string iframeContentType = fetchResponse.Headers.TryGetValue("content-type", out var iframeCt) ? iframeCt : string.Empty;
-                        Diag("route-iframe", $"response; status={fetchResponse.Status}; content_type={iframeContentType}; body_chars={body.Length}; player_marker={body.Contains("player", StringComparison.OrdinalIgnoreCase)}");
+                        PlayerDiag("route-iframe", $"response; status={fetchResponse.Status}; content_type={iframeContentType}; body_chars={body.Length}; player_marker={body.Contains("player", StringComparison.OrdinalIgnoreCase)}");
 
                         var injected = @"
                                 <script>
@@ -1228,7 +1267,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     else if (route.Request.Method == "POST" && route.Request.Url.Contains("/movies/"))
                     {
                         string newUrl = Regex.Replace(route.Request.Url, "/[0-9]+$", $"/{id_file}");
-                        Diag("route-movie", $"rewrite; source={SafeEndpoint(route.Request.Url)}; target={SafeEndpoint(newUrl)}; id_file={id_file}; post_data_present={route.Request.PostData != null}");
+                        PlayerDiag("route-movie", $"rewrite; source={SafeEndpoint(route.Request.Url)}; target={SafeEndpoint(newUrl)}; id_file={id_file}; post_data_present={route.Request.PostData != null}");
 
                         var fetchHeaders = route.Request.Headers;
                         fetchHeaders.TryAdd("accept-encoding", "gzip, deflate, br, zstd");
@@ -1251,7 +1290,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                         string json = await fetchResponse.TextAsync().ConfigureAwait(false);
                         string movieContentType = fetchResponse.Headers.TryGetValue("content-type", out var movieCt) ? movieCt : string.Empty;
-                        Diag("route-movie", $"response; status={fetchResponse.Status}; content_type={movieContentType}; body_chars={json.Length}; {JsonShape(json)}");
+                        PlayerDiag("route-movie", $"response; status={fetchResponse.Status}; content_type={movieContentType}; body_chars={json.Length}; {JsonShape(json)}");
 
                         await route.FulfillAsync(new RouteFulfillOptions
                         {
@@ -1264,7 +1303,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     {
                         if (route.Request.Url.Contains("/stat") || route.Request.Url.Contains("/lists.php"))
                         {
-                            Diag("route", $"aborted; reason=excluded_endpoint; endpoint={SafeEndpoint(route.Request.Url)}");
+                            PlayerDiag("route", $"aborted; reason=excluded_endpoint; endpoint={SafeEndpoint(route.Request.Url)}");
                             await route.AbortAsync();
                             return;
                         }
@@ -1272,7 +1311,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         await route.ContinueAsync();
                     }
                 }
-                catch (Exception ex) { DiagException("route", ex); }
+                catch (Exception ex) { PlayerDiagException("route", ex); }
             });
 
             TaskCompletionSource<bool> tcsPageResponse = new();
@@ -1287,14 +1326,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         Interlocked.Increment(ref moviePostResponses);
                         string movieBody = await response.TextAsync().ConfigureAwait(false);
                         string movieResponseType = response.Headers.TryGetValue("content-type", out var movieCt) ? movieCt : string.Empty;
-                        Diag("network-movie-response", $"status={response.Status}; content_type={movieResponseType}; body_chars={movieBody.Length}; {JsonShape(movieBody)}");
+                        PlayerDiag("network-movie-response", $"status={response.Status}; content_type={movieResponseType}; body_chars={movieBody.Length}; {JsonShape(movieBody)}");
                         return;
                     }
                     if (response.Request.Method == "GET" && response.Url.Contains("token_movie="))
                     {
                         string iframeBody = await response.TextAsync().ConfigureAwait(false);
                         string iframeResponseType = response.Headers.TryGetValue("content-type", out var iframeCt) ? iframeCt : string.Empty;
-                        Diag("network-iframe-response", $"status={response.Status}; content_type={iframeResponseType}; body_chars={iframeBody.Length}; player_marker={iframeBody.Contains("player", StringComparison.OrdinalIgnoreCase)}");
+                        PlayerDiag("network-iframe-response", $"status={response.Status}; content_type={iframeResponseType}; body_chars={iframeBody.Length}; player_marker={iframeBody.Contains("player", StringComparison.OrdinalIgnoreCase)}");
                         return;
                     }
                     if (response.Request.Method != "GET") return;
@@ -1325,19 +1364,19 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     if (response.Status < 200 || response.Status >= 300)
                     {
-                        Diag("network-response", $"GET {SafeEndpoint(response.Url)}; result=http_error; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
+                        PlayerDiag("network-response", $"GET {SafeEndpoint(response.Url)}; result=http_error; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
                         return;
                     }
 
                     if (init.debug)
-                        Diag("network", $"GET {SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
+                        PlayerDiag("network", $"GET {SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
 
                     byte[] body = await response.BodyAsync().ConfigureAwait(false);
                     if (!mediaLike)
                     {
                         if (!LooksLikeMediaPayload(body, out bool sniffedPlaylist, out string detectedType))
                         {
-                            Diag("network-candidate", $"ignored; reason=body_not_media; endpoint={SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}; bytes={body.Length}");
+                            PlayerDiag("network-candidate", $"ignored; reason=body_not_media; endpoint={SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}; bytes={body.Length}");
                             return;
                         }
                         playlist = sniffedPlaylist;
@@ -1357,7 +1396,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     var resource = MirageResourceCache.Register(response.Url, contentType);
                     if (resource == null)
                     {
-                        Diag("network-cache", $"ignored; reason=resource_registration_failed; endpoint={SafeEndpoint(response.Url)}; content_type={contentType}; bytes={body.Length}");
+                        PlayerDiag("network-cache", $"ignored; reason=resource_registration_failed; endpoint={SafeEndpoint(response.Url)}; content_type={contentType}; bytes={body.Length}");
                         return;
                     }
 
@@ -1370,12 +1409,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     MirageResourceCache.Save(resource, body);
                     Interlocked.Increment(ref capturedResources);
-                    Diag("network-cache", $"saved; resource={resource.Id}; type={contentType}; playlist={playlist}; segment={segment}; bytes={body.Length}");
+                    PlayerDiag("network-cache", $"saved; resource={resource.Id}; type={contentType}; playlist={playlist}; segment={segment}; bytes={body.Length}");
 
                     if (segment && !tcsPageResponse.Task.IsCompleted)
                     {
                         tcsPageResponse.TrySetResult(true);
-                        Diag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; bytes={body.Length}");
+                        PlayerDiag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; bytes={body.Length}");
                         try
                         {
                             await page.EvaluateAsync(@"() =>
@@ -1383,39 +1422,39 @@ public class MirageController : BaseOnlineController<ModuleConf>
                                   JSON.stringify({ api: ""pause"" }),
                                   ""*""
                                 );").ConfigureAwait(false);
-                            Diag("player-pause", $"result=sent; resource={resource.Id}");
+                            PlayerDiag("player-pause", $"result=sent; resource={resource.Id}");
                         }
-                        catch (Exception ex) { DiagException("player-pause", ex); }
+                        catch (Exception ex) { PlayerDiagException("player-pause", ex); }
                     }
                 }
                 catch (Exception ex)
                 {
-                    DiagException("network-cache", ex);
+                    PlayerDiagException("network-cache", ex);
                 }
             };
 
-            Diag("player-navigation", "goto_requested; endpoint=https://kinogo-fun.tv/");
+            PlayerDiag("player-navigation", "goto_requested; endpoint=https://kinogo-fun.tv/");
             PlaywrightBase.GotoAsync(page, "https://kinogo-fun.tv/");
 
             try { await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
             catch (TimeoutException)
             {
-                Diag("player", $"timeout; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}; page_url={SafeEndpoint(page?.Url)}");
+                PlayerDiag("player", $"timeout; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}; page_url={SafeEndpoint(page?.Url)}");
                 if (page != null) await page.CloseAsync();
                 return default;
             }
 
-            Diag("player", $"first media response captured; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}");
+            PlayerDiag("player", $"first media response captured; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}");
             if (string.IsNullOrEmpty(masterResourceId))
             {
-                Diag("player", "failed; first_segment_seen=true; playlist_not_captured");
+                PlayerDiag("player", "failed; first_segment_seen=true; playlist_not_captured");
                 return default;
             }
             return $"{host}/lite/mirage/trans/{masterResourceId}";
         }
         catch (Exception ex)
         {
-            DiagException("player", ex);
+            PlayerDiagException("player", ex);
             if (page != null) await page.CloseAsync();
             return default;
         }
