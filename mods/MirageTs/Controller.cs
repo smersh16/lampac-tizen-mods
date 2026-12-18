@@ -542,47 +542,69 @@ public class MirageController : BaseOnlineController<ModuleConf>
     {
         if (string.Equals(ts, "false", StringComparison.OrdinalIgnoreCase))
             return false;
-
         if (string.Equals(ts, "true", StringComparison.OrdinalIgnoreCase))
             return true;
-
         if (!init.remux_ts)
             return false;
-
         if (string.IsNullOrEmpty(init.remux_ua))
             return true;
-
         return Regex.IsMatch(Request.Headers["User-Agent"].ToString(), init.remux_ua, RegexOptions.IgnoreCase);
     }
 
-    static string BaseName(string uri)
+    static bool IsPlaylist(MirageResourceCache.Resource resource)
     {
-        int q = uri.IndexOfAny(new[] { '?', '#' });
-        if (q >= 0)
-            uri = uri.Substring(0, q);
-
-        return System.IO.Path.GetFileName(uri);
+        string type = resource?.ContentType ?? string.Empty;
+        return resource?.Extension == ".m3u8" ||
+            type.Contains("mpegurl", StringComparison.OrdinalIgnoreCase);
     }
 
-    static int HeightOf(string inf)
+    static string ResourceContentType(MirageResourceCache.Resource resource)
     {
-        var m = Regex.Match(inf, @"RESOLUTION=\d+x(\d+)");
-        return m.Success ? int.Parse(m.Groups[1].Value) : 0;
+        string type = resource?.ContentType?.Split(';')[0].Trim();
+        if (!string.IsNullOrEmpty(type) && type != "application/octet-stream")
+            return type;
+        return resource?.Extension switch
+        {
+            ".m3u8" or ".m3u" => "application/vnd.apple.mpegurl",
+            ".m4s" => "video/iso.segment",
+            ".mp4" => "video/mp4",
+            ".ts" => "video/MP2T",
+            ".aac" => "audio/aac",
+            ".mp3" => "audio/mpeg",
+            _ => "application/octet-stream"
+        };
     }
 
-    /// <summary>Master: оставляем только варианты, которые плеер Playwright реально загрузил (иначе их нет в кеше).</summary>
-    string FilterMaster(string text)
+    string LocalResourceUri(string reference, string baseUrl, bool tsMode)
+    {
+        if (string.IsNullOrWhiteSpace(reference) ||
+            reference.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+            reference.StartsWith("skd:", StringComparison.OrdinalIgnoreCase))
+            return reference;
+        try
+        {
+            var absolute = new Uri(new Uri(baseUrl), reference);
+            var resource = MirageResourceCache.Register(absolute.AbsoluteUri);
+            if (resource == null)
+                return reference;
+            return tsMode
+                ? $"{host}/lite/mirage/ts/{resource.Id}"
+                : $"{host}/lite/mirage/trans/{resource.Id}";
+        }
+        catch { return reference; }
+    }
+
+    /// <summary>Master playlist: фильтрует доступные варианты и сохраняет идентичность upstream URI.</summary>
+    string FilterMaster(string text, string playlistUrl, bool tsMode)
     {
         var header = new List<string>();
-        var variants = new List<(string inf, string uri)>();
+        var variants = new List<(string inf, MirageResourceCache.Resource resource)>();
         string[] lines = text.Split('\n');
-
         for (int i = 0; i < lines.Length; i++)
         {
             string line = lines[i].TrimEnd('\r');
             if (line.Length == 0 || line.StartsWith("#EXT-X-I-FRAME"))
                 continue;
-
             if (line.StartsWith("#EXT-X-STREAM-INF"))
             {
                 string uri = null;
@@ -591,142 +613,138 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     string next = lines[i].TrimEnd('\r');
                     if (next.Length > 0 && next[0] != '#')
                     {
-                        uri = BaseName(next);
+                        uri = next;
                         break;
                     }
                 }
-
                 if (uri != null)
-                    variants.Add((line, uri));
-
+                {
+                    try
+                    {
+                        var absolute = new Uri(new Uri(playlistUrl), uri);
+                        var resource = MirageResourceCache.Register(absolute.AbsoluteUri);
+                        if (resource != null)
+                            variants.Add((line, resource));
+                    }
+                    catch { }
+                }
                 continue;
             }
-
-            header.Add(line);
+            header.Add(Regex.Replace(line, @"(?i)(URI="")([^""]+)("")",
+                m => m.Groups[1].Value + LocalResourceUri(m.Groups[2].Value, playlistUrl, tsMode) + m.Groups[3].Value));
         }
 
-        var keep = variants.Where(v => System.IO.File.Exists($"cache/mirage/{v.uri}")).ToList();
-
+        var keep = variants.Where(v => MirageResourceCache.IsCached(v.resource)).ToList();
         if (keep.Count == 0 && init.remux_maxq > 0)
             keep = variants.Where(v => HeightOf(v.inf) is var h && (h == 0 || h <= init.remux_maxq)).ToList();
-
         if (keep.Count == 0)
             keep = variants;
 
         var sb = new StringBuilder();
         foreach (string h in header)
             sb.Append(h).Append('\n');
-
         foreach (var v in keep)
-            sb.Append(v.inf).Append('\n').Append(v.uri).Append('\n');
-
+        {
+            string local = tsMode
+                ? $"{host}/lite/mirage/ts/{v.resource.Id}"
+                : $"{host}/lite/mirage/trans/{v.resource.Id}";
+            sb.Append(v.inf).Append('\n').Append(local).Append('\n');
+        }
         return sb.ToString();
     }
 
-    /// <summary>Media-playlist: убираем EXT-X-MAP, сегменты .m4s -> .ts (их отдаст TsTrans).</summary>
-    string RewritePlaylist(string text)
+    /// <summary>Переписывает URI строк и URI-атрибуты HLS на локальные resource IDs.</summary>
+    string RewritePlaylist(string text, string playlistUrl, bool tsMode)
     {
         if (text.Contains("#EXT-X-STREAM-INF", StringComparison.Ordinal))
-            return FilterMaster(text);
+            return FilterMaster(text, playlistUrl, tsMode);
 
-        // не fMP4, либо сегменты-диапазоны, либо шифрование — ремакс невозможен, отдаём как есть
-        if (!text.Contains("#EXT-X-MAP", StringComparison.Ordinal) ||
-            text.Contains("#EXT-X-BYTERANGE", StringComparison.Ordinal) ||
-            Regex.IsMatch(text, "#EXT-X-KEY:(?!METHOD=NONE)"))
-        {
-            tsFmp4 = false;
-            return text;
-        }
+        var map = Regex.Match(text, @"#EXT-X-MAP:[^\n]*URI=""([^""]+)""");
+        bool canRemux = tsMode && map.Success &&
+            !text.Contains("#EXT-X-BYTERANGE", StringComparison.Ordinal) &&
+            !Regex.IsMatch(text, "#EXT-X-KEY:(?!METHOD=NONE)");
 
-        var map = Regex.Match(text, "#EXT-X-MAP:[^\\n]*URI=\"([^\"]+)\"");
-        tsInit = map.Success ? BaseName(map.Groups[1].Value) : null;
-        tsFmp4 = true;
-
+        tsFmp4 = canRemux;
+        tsInit = null;
         var sb = new StringBuilder();
 
         foreach (string raw in text.Split('\n'))
         {
             string line = raw.TrimEnd('\r');
-
-            if (line.StartsWith("#EXT-X-MAP"))
+            if (canRemux && line.StartsWith("#EXT-X-MAP"))
+            {
+                var mm = Regex.Match(line, @"URI=""([^""]+)""");
+                if (mm.Success)
+                {
+                    string local = LocalResourceUri(mm.Groups[1].Value, playlistUrl, true);
+                    tsInit = local.Substring(local.LastIndexOf('/') + 1);
+                }
                 continue;
-
-            if (line.StartsWith("#EXT-X-VERSION"))
+            }
+            if (line.StartsWith("#EXT-X-VERSION") && canRemux)
             {
                 sb.Append("#EXT-X-VERSION:3\n");
                 continue;
             }
-
-            if (line.Length > 0 && line[0] != '#')
+            if (line.StartsWith("#"))
             {
-                line = BaseName(line);
-                if (line.EndsWith(".m4s", StringComparison.OrdinalIgnoreCase))
-                    line = line.Substring(0, line.Length - 4) + ".ts";
+                line = Regex.Replace(line, @"(?i)(URI="")([^""]+)("")",
+                    m => m.Groups[1].Value + LocalResourceUri(m.Groups[2].Value, playlistUrl, tsMode) + m.Groups[3].Value);
             }
-
+            else if (line.Length > 0)
+            {
+                string local = LocalResourceUri(line, playlistUrl, tsMode);
+                if (canRemux)
+                {
+                    string id = local.Substring(local.LastIndexOf('/') + 1);
+                    line = $"{host}/lite/mirage/ts/{id}";
+                }
+                else
+                    line = local;
+            }
             sb.Append(line).Append('\n');
         }
-
         return sb.ToString();
     }
 
     [HttpGet]
     [AllowAnonymous]
-    [Route("lite/mirage/ts/{fileName}")]
-    async public Task<ActionResult> TsTrans(string fileName)
+    [Route("lite/mirage/ts/{resourceId}")]
+    async public Task<ActionResult> TsTrans(string resourceId)
     {
         if (await IsRequestBlocked(rch: false))
             return badInitMsg;
-
-        if (!Regex.IsMatch(fileName, "^([a-z0-9\\-]+\\.[a-z0-9]+)$"))
-            return BadRequest();
-
-        #region плейлисты
-        if (fileName.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
-        {
-            string ppath = await WaitCacheFile(fileName);
-            if (ppath == null)
-                return NotFound();
-
-            byte[] praw = await ReadBytesRetry(ppath);
-            if (praw == null)
-                return StatusCode(502);
-
-            return Content(RewritePlaylist(Encoding.UTF8.GetString(praw)), "application/vnd.apple.mpegurl");
-        }
-        #endregion
-
-        if (!fileName.EndsWith(".ts", StringComparison.OrdinalIgnoreCase))
+        if (!MirageResourceCache.TryGet(resourceId, out var resource))
             return NotFound();
 
-        // исходное имя в кеше: seg-N-v1-a1.m4s (fMP4) либо тот же .ts, если источник уже отдаёт TS
-        string src = tsFmp4 ? fileName.Substring(0, fileName.Length - 3) + ".m4s" : fileName;
-
-        string path = await WaitCacheFile(src);
+        string path = await WaitCacheFile(resourceId);
         if (path == null)
             return NotFound();
-
-        byte[] seg = await ReadBytesRetry(path);
-        if (seg == null)
+        byte[] data = await ReadBytesRetry(path);
+        if (data == null)
             return StatusCode(502);
 
-        if (!tsFmp4)
-            return File(seg, "video/MP2T", enableRangeProcessing: true);
+        if (IsPlaylist(resource))
+            return Content(RewritePlaylist(Encoding.UTF8.GetString(data), resource.Url, true), "application/vnd.apple.mpegurl");
 
-        string initName = tsInit ?? Regex.Replace(src, "^seg-[0-9]+-", "init-").Replace(".m4s", ".mp4");
-        string initPath = await WaitCacheFile(initName);
-        if (initPath == null)
-            return NotFound();
-
-        byte[] initData = await ReadBytesRetry(initPath);
-        if (initData == null)
-            return StatusCode(502);
-
-        byte[] ts = await MirageRemux.Remux(init.ffmpeg, initData, seg, HttpContext.RequestAborted);
-        if (ts == null)
-            return StatusCode(502);
-
-        return File(ts, "video/MP2T", enableRangeProcessing: true);
+        bool isFmp4Segment = resource.Extension == ".m4s" ||
+            (resource.ContentType ?? string.Empty).Contains("video/iso.segment", StringComparison.OrdinalIgnoreCase);
+        if (tsFmp4 && isFmp4Segment)
+        {
+            if (string.IsNullOrEmpty(tsInit) || !MirageResourceCache.TryGet(tsInit, out var initResource))
+                return NotFound();
+            string initPath = await WaitCacheFile(initResource.Id);
+            if (initPath == null)
+                return NotFound();
+            byte[] initData = await ReadBytesRetry(initPath);
+            if (initData == null)
+                return StatusCode(502);
+            byte[] ts = await MirageRemux.Remux(init.ffmpeg, initData, data, HttpContext.RequestAborted);
+            if (ts == null)
+                return StatusCode(502);
+            return File(ts, "video/MP2T", enableRangeProcessing: true);
+        }
+        return File(data, ResourceContentType(resource), enableRangeProcessing: true);
     }
     #endregion
 
