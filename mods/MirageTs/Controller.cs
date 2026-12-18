@@ -1109,7 +1109,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     }
                     else if (!segment && Path.GetExtension(path).Length == 0 &&
                         contentType.StartsWith("video/mp4", StringComparison.OrdinalIgnoreCase) &&
-                        LooksLikeMediaPayload(body, out bool opaquePlaylist, out string opaqueType) &&
+                        LooksLikeMediaPayload(body, out _, out string opaqueType) &&
                         opaqueType == "video/iso.segment")
                     {
                         // A fragment can be served as video/mp4 even when its opaque URL has no suffix.
@@ -1121,15 +1121,15 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (resource == null)
                         return;
 
-                    MirageResourceCache.Save(resource, body);
-                    Diag("network-cache", $"saved; resource={resource.Id}; type={contentType}; bytes={body.Length}");
-
                     if (playlist)
                     {
                         lock (locker)
                             if (masterResourceId == null)
                                 masterResourceId = resource.Id;
                     }
+
+                    MirageResourceCache.Save(resource, body);
+                    Diag("network-cache", $"saved; resource={resource.Id}; type={contentType}; bytes={body.Length}");
 
                     if (segment && !tcsPageResponse.Task.IsCompleted)
                     {
