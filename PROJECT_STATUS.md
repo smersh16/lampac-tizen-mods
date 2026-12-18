@@ -49,6 +49,6 @@
 
 ## Следующий шаг
 
-1. Сначала сверить адрес, по которому Lampa реально открывает Lampac, с приватным host 192.168.10.40, который уже зафиксирован в сформированных URL. Проверить listen.host и reverse-proxy Host forwarding; не менять playback/HLS логику.
-2. Если внешний адрес отличается, исправлять advertised host в конфигурации Lampac/reverse proxy так, чтобы CoreInit.Host(HttpContext) формировал доступный клиенту scheme/host.
-3. Только если advertised host совпадает с адресом клиента, переходить к следующему уровню: фактический HTTP request /lite/mirage/video и его маршрутизация.
+1. Считать адресную гипотезу исключённой. Не менять listen.host и reverse-proxy ради этого симптома.
+2. Следующий анализ — входящий HTTP pipeline до action: Staticache custom routes/cache hit, WAF/middleware, маршрутизация и CORS/native request в Lampa. По имеющимся исходникам Lampa getFileUrl() вызывает network.native(account(file.url)); network.native в LampaC 1.9.2 выполняет GET с dataType=json, а ContentTo(VideoTpl.ToJson(...)) выставляет application/json. Контракт клиентского запроса и ответа согласован.
+3. Не менять HLS/Playwright/cache logic до локализации причины, по которой запрос не доходит до action.
