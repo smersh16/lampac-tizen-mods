@@ -211,3 +211,28 @@
 **Вывод:** прямой путь от audiochange через WS state/reconnect к bJ в исследованном коде не найден. Таймерная ветка может совпасть по времени со сменой аудио, но конкретный POST ей пока не атрибутирован.
 
 **Ограничения:** runtime Initiator/Call Stack конкретного POST отсутствует. Код MirageTs не менялся; сборка и тесты не запускались.
+
+
+## Дополнение — аудит MirageTs против актуального AllPlay Player 2 (2026-12-18)
+
+**ВЫПОЛНЕНО И ПРОВЕРЕНО — чтение актуального кода и исходных артефактов:**
+- Рабочая ветка `test/kinogo-fun-datavex`, исходный HEAD аудита: `f5b3df44faab209a45a5b7a50d25da90d05154c4`.
+- `Controller.cs` blob: `dd9f62d574c2de3dff743f12627cbc964d3d3308`.
+- В `smersh16/br/main` найден актуальный bundle `mirage/app.56333d54.js`, blob `f865ec626c855eeaf238e1ca28ffad8ac129602e`; имя совпадает с Call Stack запроса `/stat`.
+- GitHub Actions run #118 для исходного HEAD завершился `success`.
+
+**Результаты аудита реализации:**
+- Текущий `goMovie` уже запускает AllPlay в Playwright, переписывает ID POST `/movies/{id}` и оставляет браузерную сессию активной для сетевого control flow.
+- `/stat` в проверенном bundle — статистическая отправка `gm`; текущий abort этого endpoint не установлен как причина отсутствия HLS.
+- Кеширование по `Path.GetFileName` теряет host/path/query. Одинаковые basename у разных подписанных URL могут перезаписывать содержимое.
+- Capture и первый media response зависят от расширений URL; Content-Type не участвует в обнаружении. Opaque media URL без расширения будет пропущен.
+- Локальные `Trans`/`TsTrans` маршруты и `RewritePlaylist` также работают через basename, без upstream URI mapping.
+- Сохранённые HLS-выборки с child playlist `index-f1-v1-a1.m3u8`, init `.mp4` и media `.m4s` распознаются текущим фильтром по расширениям. Следовательно, нельзя утверждать, что текущий код пропускает все ресурсы Player 2.
+- Сохранённый `source/sample_Response` содержит несколько качеств/дорожек и альтернативных подписанных URL с общим basename `master.m3u8`; точное соответствие sample конкретной пользовательской сессии не доказано.
+
+**Текущий статус:**
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — аудит существующей реализации и выявление basename/URL identity gap.
+- В ПРОЦЕССЕ — проектирование минимального resource mapper.
+- НЕ ВЫПОЛНЕНО — исправление resource mapping, runtime Range/seek и end-to-end playback через MirageTs.
+
+**Следующий шаг:** согласовать и реализовать in-memory URL-to-resource mapping и переписывание HLS URI, не меняя существующий API lookup/Playwright token-refresh flow. Не переносить WS и `/stat` в MirageTs без отдельного доказательства необходимости.
