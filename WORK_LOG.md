@@ -1503,3 +1503,57 @@ Git:
 
 Следующий шаг:
 Получить точный `602.3b7abfed.js` из того runtime, где был снят Initiator, и/или playlist целевого CDN с сегментами вокруг 17–22 из той же сессии. После этого подтвердить реальную временную позицию сегмента 22 и только затем проектировать диагностический parser/mapping.
+
+
+## [2026-12-18] — Анализ точного HLS runtime bundle 602.3b7abfed.js
+
+Цель:
+Проверить реальную версию HLS bundle, указанную в Initiator проблемного запроса, и установить, как после seeking выбирается media fragment.
+
+Источник:
+- Репозиторий: `smersh16/br`, ветка `main`.
+- Файл: `mirage/602.3b7abfed.js`.
+- Git blob SHA: `6d14d19c8a93940b0aaabbb231bc0ba76e92b20b`.
+- Размер: 2,122,301 байт, однострочный minified bundle.
+- В bundle присутствует строка версии HLS.js `1.7.4`.
+
+Выполнено:
+- Найден и прочитан именно bundle, указанный пользователем в Initiator; ранее записанное отсутствие точного bundle в репозитории теперь неактуально и этим дополнением исправляется.
+- В HLS bundle найдена регистрация media event listeners в `onMediaAttached`: media element получает обработчики для seeking/seeked; seek handler принадлежит HLS StreamController.
+- В bundle найдена реализация `getNextFragment()`: если не используется отдельная ветка стартового фрагмента, контроллер выбирает фрагмент через `getFragmentAtPosition(position, ...)`; затем использует fragment details и loop-loading checks перед вызовом загрузки.
+- Найдена реализация `getFragmentAtPosition()`: она работает с `details.fragments`, `endSN`, `fragmentHint`, `fragPrevious`, `maxFragLookUpTolerance`; для позиционного поиска вызывает внутренний fragment lookup с текущей позицией и tolerance. Это подтверждает, что HLS выбирает фрагмент по временной шкале playlist, а не по имени локального файла `seg-N`.
+- В HLS StreamController найдена логика seek/cancel текущего fragment load и сброса/пересчёта состояния загрузки; scheduler после этого заново определяет нужный fragment.
+- В app bundle `mirage/app.56333d54.js` найден обработчик `onSeeking`, который при initialized состоянии меняет player state. Он не вычисляет upstream segment index формулой `index * 6 - 10`; это отдельная от MirageTs логика приложения.
+- Сопоставление с Initiator stack: цепочка `seeking` → HLS tick/doTickIdle/loadFragment → XHR соответствует механизму в точном runtime bundle.
+
+Фактические выводы:
+- После seek HLS выбирает fragment по media timeline, сформированной из playlist details и текущей позиции воспроизведения.
+- `frag.sn`/URI выбираемого сегмента определяется HLS fragment lookup; MirageTs не может достоверно восстановить этот выбор по одному имени `seg-N`.
+- Формула MirageTs `indexSeg * 6 - 10` не является частью HLS и не соответствует алгоритму выбора HLS fragment. Это независимая эвристика MirageTs для попытки вызвать повторный запрос.
+- Для точного восстановления связи нужен mapping playlist URI → resource ID и fragment timing (start/duration/SN/CC), а не только номер сегмента в basename.
+- Точный bundle подтверждает общую механику HLS, но сам по себе не раскрывает фактический `media.currentTime`, fragment SN и URI, выбранные в конкретном runtime событии из `lampac_logs-3.txt`; этих значений в имеющемся логе нет.
+
+Не установлено:
+- Почему CDN ответил HTTP 403 на первоначальный fallback сегмента 22.
+- Какой именно `currentTime`, fragment `sn` и upstream URI HLS выбрал в проблемном запуске после seek.
+- Принадлежит ли ранее присланный playlist с `EXTINF:4.000` той же runtime-сессии.
+
+Решения:
+- Не менять формулу seek на другой коэффициент.
+- Не считать seek причиной первоначального CDN 403: отказ произошёл до вызова seek.
+- Следующий обоснованный шаг — добавить только диагностическое сопоставление media playlist URI/resource ID ↔ media sequence/SN ↔ EXTINF duration/start/end ↔ discontinuity sequence/CC. Сначала без изменения HLS ответа и playback behavior.
+- Для диагностики seek в runtime также фиксировать фактическую позицию media/currentTime и факт повторного browser request с его upstream URI/resource ID. Не логировать query string, токены, cookie или заголовочные значения.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: получен и статически исследован точный HLS bundle из Initiator.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: установлено, что HLS fragment lookup использует playlist timing и position, а не имя `seg-N`.
+- НЕ ПОДТВЕРЖДЕНО: фактический HLS target fragment в конкретной runtime-сессии; причина CDN 403.
+- ЗАПЛАНИРОВАНО: проектирование безопасной диагностической временной карты в MirageTs.
+
+Git:
+- `smersh16/br:main`: файл `mirage/602.3b7abfed.js`, blob SHA `6d14d19c8a93940b0aaabbb231bc0ba76e92b20b`.
+- Рабочая ветка: `fix/miragets-diag-lifecycle`, до этой документационной записи HEAD `cad30e60b798e0bdabe40bca072b09fad0749311`.
+- Код MirageTs не менялся.
+
+Следующий шаг:
+Определить точечный диагностический parser/mapping для media playlist и ресурсных URI. До реализации проверить все влияющие на временную шкалу HLS директивы: `EXTINF`, `MEDIA-SEQUENCE`, `DISCONTINUITY-SEQUENCE`, `DISCONTINUITY`, `BYTERANGE`, `MAP`, `EXT-X-START`, а также master playlist/rendition identity. После этого согласовать минимальный кодовый diff и тесты.
