@@ -253,3 +253,42 @@
 4. Только после подтверждения временной карты решать, нужна ли диагностическая карта в MirageTs и как учитывать discontinuity, EXT-X-START, byte ranges и renditions.
 
 Код не менялся. HLS rewrite, ResourceCache identity и формула seek оставлены без изменений.
+
+
+## Уточнение по точному HLS runtime bundle — 2026-12-18
+
+Предыдущее ограничение «точный bundle 602.3b7abfed.js отсутствует» снято: пользователь указал файл, он найден в `smersh16/br/main/mirage/602.3b7abfed.js`.
+
+Проверенный артефакт:
+- SHA blob: `6d14d19c8a93940b0aaabbb231bc0ba76e92b20b`.
+- Размер: 2,122,301 байт.
+- Версия HLS.js в bundle: `1.7.4`.
+
+Подтверждённая механика:
+- HLS StreamController подписывается на media seeking/seeked events.
+- После seek HLS scheduler вызывает `getNextFragment()`; для позиционного выбора используется `getFragmentAtPosition(position, ...)`.
+- Fragment lookup работает с playlist `details.fragments`, `endSN`, `fragmentHint`, `fragPrevious` и `maxFragLookUpTolerance`; выбор основан на временной позиции в playlist.
+- Это подтверждает, что HLS определяет fragment/SN/URI по временной шкале playlist, а не по basename `seg-N`.
+- AllPlay app `mirage/app.56333d54.js` имеет отдельный `onSeeking` handler для состояния плеера; Initiator stack показывает передачу события в HLS tick/fragment-loading pipeline.
+
+Следствия для MirageTs:
+- `indexSeg * 6 - 10` — собственная эвристика MirageTs для seek retry, не часть алгоритма HLS.
+- Одного имени `seg-N` недостаточно, чтобы вычислить точную позицию сегмента.
+- Нужна диагностическая карта playlist URI/resource ID ↔ media sequence/SN ↔ EXTINF duration/start/end ↔ discontinuity sequence/CC.
+- Первоначальный CDN 403 сегмента 22 произошёл до seek; анализ HLS bundle не объясняет и не меняет причину этого 403.
+
+Не установлено:
+- Конкретные `media.currentTime`, fragment SN и upstream URI, выбранные HLS в runtime-сессии из `lampac_logs-3.txt`.
+- Причина HTTP 403 на fallback сегмента 22.
+- Принадлежность ранее присланного playlist с 4-секундными сегментами той же runtime-сессии.
+
+Статусы:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: исследован точный HLS bundle из Initiator.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: подтверждён позиционный выбор fragment по playlist timeline.
+- НЕ ПОДТВЕРЖДЕНО: фактический fragment target конкретного runtime seek и причина CDN 403.
+- ЗАПЛАНИРОВАНО: спроектировать минимальную read-only диагностику временной карты playlist/resource до любых изменений playback logic.
+
+Следующий шаг:
+Подготовить минимальный parser/mapping для диагностики `EXTINF`, `MEDIA-SEQUENCE`, `DISCONTINUITY-SEQUENCE`, `DISCONTINUITY`, `BYTERANGE`, `MAP`, `EXT-X-START` и identity rendition. Логировать также фактический seek position и связь последующего browser request с resource ID. Query strings, токены, cookie и значения заголовков в лог не писать.
+
+Код не менялся; текущая формула seek и HLS response rewrite не изменялись.
