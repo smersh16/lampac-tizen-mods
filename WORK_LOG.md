@@ -1115,3 +1115,13 @@ Git:
 
 Следующий шаг:
 Дождаться CI #162, затем проверить runtime логи первого и второго middleware hook и итогового HTTP ответа после одного выбора серии.
+
+
+## 2026-12-18 — Результат CI для middleware-диагностики
+
+- GitHub Actions run #162 для кодового commit 77c587085f542d545e278d605d78cdec2d340d80 завершился `completed / success`.
+- Job `compile`: Checkout modules, Checkout lampac-nextgen, Setup .NET, Check JSON и Build every module — success.
+- Диагностический код в `mods/MirageTs/ModInit.cs` имеет статус ВЫПОЛНЕНО И ПРОВЕРЕНО на уровне компиляции.
+- Runtime поведение ещё не проверено: нужен запуск Lampac с `debug: true` и один выбор серии на Tizen.
+- README, PROJECT_STATUS и WORK_LOG обновлены; изменения документации не меняют код. CI run #162 подтверждает именно кодовый commit 77c5870.
+- Следующий шаг: получить `[pipeline] first-module`, `[pipeline] second-module`, `[pipeline] response` и сопоставить их с `video-request`.
