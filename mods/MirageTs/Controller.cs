@@ -1573,6 +1573,24 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         var injected = @"
                                 <script>
                                 (function() {
+                                    const originalOpen = XMLHttpRequest.prototype.open;
+                                    const originalSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
+                                    const requestUrls = new WeakMap();
+
+                                    XMLHttpRequest.prototype.open = function(method, url) {
+                                        requestUrls.set(this, String(url || ""));
+                                        return originalOpen.apply(this, arguments);
+                                    };
+
+                                    XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
+                                        const url = requestUrls.get(this) || "";
+                                        if (/^https?:\\/\\/[^/]+\\.userplay\\.live\\/.*\\.m4s(?:[?#]|$)/i.test(url) &&
+                                            /^(?:accepts-controls|authorizations)$/i.test(String(name))) {
+                                            return;
+                                        }
+                                        return originalSetRequestHeader.apply(this, arguments);
+                                    };
+
                                     localStorage.setItem('allplay', '{""captionParam"":{""fontSize"":""100%"",""colorText"":""Белый"",""colorBackground"":""Черный"",""opacityText"":""100%"",""opacityBackground"":""75%"",""styleText"":""Без контура"",""weightText"":""Обычный текст""},""quality"":" + (uhd ? "2160" : "1080") + @",""volume"":0.5,""muted"":true,""label"":""(Russian) Forced"",""captions"":false}');
                                 })();
                                 </script>";
