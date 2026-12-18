@@ -644,13 +644,15 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static bool TryGetFallbackHeaders(MirageResourceCache.Resource resource, out Dictionary<string, string> headers, out string source)
     {
         headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        bool resourceHeaders = resource != null && resourceFallbackHeaders.TryGetValue(resource.Id, out var remembered);
+        Dictionary<string, string> remembered = null;
+        bool resourceHeaders = resource != null && resourceFallbackHeaders.TryGetValue(resource.Id, out remembered);
         if (resourceHeaders)
             foreach (var header in remembered)
                 headers[header.Key] = header.Value;
 
         string authority = ResourceAuthority(resource?.Url);
-        bool sessionHeaders = !string.IsNullOrEmpty(authority) && resourceFallbackSessionHeaders.TryGetValue(authority, out var session);
+        Dictionary<string, string> session = null;
+        bool sessionHeaders = !string.IsNullOrEmpty(authority) && resourceFallbackSessionHeaders.TryGetValue(authority, out session);
         if (sessionHeaders)
             foreach (var header in session)
                 if (!headers.ContainsKey(header.Key))
