@@ -46,8 +46,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static string SafeEndpoint(string value)
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
-        try { var uri = new Uri(value); return $"{uri.Scheme}://{uri.Host}{uri.AbsolutePath}"; }
-        catch { int q = value.IndexOfAny(new[] { '?', '#' }); return q >= 0 ? value.Substring(0, q) : value; }
+        try
+        {
+            var uri = new Uri(value);
+            string extension = Path.GetExtension(uri.AbsolutePath);
+            return $"{uri.Scheme}://{uri.Host}/[path-redacted]{extension}";
+        }
+        catch { return "[endpoint-redacted]"; }
     }
 
     // качество (2160 или нет), с которым открыт текущий плеер; hls текущего плеера в режиме fMP4; имя init-сегмента
