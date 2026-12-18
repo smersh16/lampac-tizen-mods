@@ -1165,3 +1165,58 @@ Git:
 - GitHub Actions run #50292914928: https://github.com/smersh16/lampac-tizen-mods/actions/runs/50292914928.
 - Check JSON: success; Build every module: in progress на момент фиксации.
 - Изменения находятся только в fix/miragets-diag-lifecycle; основная ветка не изменялась. Pull request не создавался.
+
+## [2026-12-18] — Fallback-загрузка отсутствующих HLS-ресурсов
+
+Цель:
+Устранить 404 для ресурсов, которые были зарегистрированы в локальном HLS-плейлисте, но не попали в файловый кеш из-за пропуска upstream-запроса или ошибки чтения `response.BodyAsync()`.
+
+Выполнено:
+- Добавлен fallback через `page.Context.APIRequest.GetAsync(resource.Url)` для cache miss после короткой задержки.
+- Тот же fallback запускается при исключении `BodyAsync()` для распознанных media/playlist response.
+- Для одного resource ID в пределах сессии используется общий `Lazy<Task<bool>>`, чтобы конкурентные события не запускали повторные upstream GET.
+- В fallback передаются только безопасно выбранные request headers: Accept, Accept-Language, Referer и User-Agent. Cookie вручную не копируются; используется APIRequestContext текущего BrowserContext.
+- Сохраняются только HTTP 200 и прошедшие базовую проверку тела ресурсы. HTTP 206 намеренно не принимается как полный ресурс.
+- При неудаче fallback прежний seek остаётся запасным механизмом.
+- Добавлена диагностика cache-fallback start/success/failed без полного URL и секретных параметров.
+- README дополнен описанием поведения и ограничений.
+
+Изменённые файлы:
+- mods/MirageTs/Controller.cs
+- mods/MirageTs/README.md
+- WORK_LOG.md
+- PROJECT_STATUS.md
+
+Проверки:
+- Статически проверена цепочка регистрации resource ID, обработка BodyAsync exception, единая задача fallback, сохранение в ResourceCache и порядок fallback → seek.
+- Проверены используемые API Playwright в исходниках Lampac: BrowserContext создаётся с настройками proxy; APIRequestContext доступен через BrowserContext и разделяет его cookie storage.
+- CI для кодового commit `7b5e75fba018390249e80b03e6334554f7f5ffb1` ещё не подтверждён.
+- Локальная сборка в текущей среде не выполнялась.
+- Runtime-доступность CDN через APIRequestContext, фактическое использование proxy и поведение userplay.live ещё не проверены.
+
+Фактические результаты:
+- Изменения опубликованы в feature branch.
+- Код теперь пытается восстановить отсутствующий ресурс напрямую до выполнения прежнего seek.
+- Успешная докачка и устранение 404 пока не подтверждены на реальном Lampac.
+
+Обнаруженные проблемы:
+- CDN может отклонить APIRequest GET (например, 403) либо потребовать заголовки, которых нет в разрешённом списке.
+- HTTP 206 не сохраняется, чтобы не записать частичное тело как полный HLS-ресурс.
+
+Принятые решения:
+- Не менять формулу seek, HLS rewriting, ResourceCache identity, remux и pause flow.
+- Не копировать Cookie/Authorization вручную; опираться на cookie storage BrowserContext.
+- Не принимать HTTP 206 без отдельной реализации корректной сборки диапазонов.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО — изменения внесены и опубликованы; требуется CI и runtime-проверка.
+
+Git:
+- Ветка: `fix/miragets-diag-lifecycle`.
+- Кодовый commit: `f92e967c6508070a368bf574b47d46628f540fe5`.
+- Исправление очистки состояния сессии: `7b5e75fba018390249e80b03e6334554f7f5ffb1`.
+- README commit: `925875d5d8a1f6b328e4303e01ae11d0bcfd96de`.
+- Основная ветка не изменялась; PR не создавался.
+
+Следующий шаг:
+Получить CI для актуального HEAD, исправить возможные ошибки сборки, затем выполнить runtime-тест сегмента, который ранее давал cache miss, включая крупный 2160p ресурс и проверку fallback при 403/206.
