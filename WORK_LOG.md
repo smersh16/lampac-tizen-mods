@@ -1025,3 +1025,38 @@ Git:
 
 Следующий шаг:
 Продолжить аудит middleware/pipeline Lampac и конфигурационных условий, способных завершить GET/OPTIONS до вызова action; не запрашивать повторно уже известный адрес Lampac.
+
+
+## 2026-12-18 — Аудит WAF до MVC action
+
+Цель:
+Проверить ранние middleware Lampac, которые способны завершить запрос до первой строки MirageTs.Video и тем самым объяснить отсутствие video-request.
+
+Выполнено:
+- Изучен Core/Middlewares/WAF.cs Lampac commit b57c2df058fbcc5bc6b2284077a32b19f4ea2d2c.
+- WAF выполняется до MVC action. Если лимит превышен, возвращает HTTP 429 и не вызывает следующий middleware/action.
+- В стандартной конфигурации WAF включён, bruteForceProtection включён; общий limit_map содержит `.*` с лимитом 50 запросов за 1 секунду. WAF группирует счётчик по requestInfo.IP и pattern; для общего `.*` все запросы данного IP учитываются вместе.
+- MirageTs static constructor добавляет повышенный лимит 1000/сек только для `^/lite/mirage/(trans|ts)/`. Маршрут `/lite/mirage/video` остаётся под общим лимитом Lampac.
+- RequestInfo.IsLocalIp сам по себе не отключает WAF: ранний bypass WAF использует IsLocalRequest / IsAnonymousRequest; bypassLocalIP по умолчанию false. Поэтому LAN-клиент не гарантированно исключён из rate limiting.
+- Повторно проверен Staticache: при `manually:true` без custom route middleware вызывает следующий этап, но при настроенном совпадающем custom route может создать StaticacheFeature и обслужить cache hit до action.
+
+Фактические результаты:
+- Обнаружена конкретная возможная причина отсутствия video-request: ранний HTTP 429 от WAF при превышении общего лимита 50 запросов/сек на IP. Доказательств, что лимит сработал в пользовательском тесте, нет.
+- Вторая возможная причина — Staticache cache hit на настроенном custom route для /lite/mirage/video; конфигурация пользователя неизвестна.
+- Ни WAF, ни Staticache не позволяют объявить причину установленной без подтверждения конкретного ответа/конфигурации; однако обе ветки теперь локализованы по исходному коду и их поведение известно.
+
+Изменённые файлы:
+- PROJECT_STATUS.md
+- WORK_LOG.md
+
+Проверки:
+- Статический анализ WAF.Invoke, MapLimited, RateLimited, RequestInfo.Invoke и Staticache.Invoke.
+- Код MirageTs не менялся; runtime/CI не запускались.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — установлено, что WAF может завершить GET до MVC и что /lite/mirage/video подпадает под общий лимит 50 req/s.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — установлены условия Staticache cache hit до action.
+- НЕ ПОДТВЕРЖДЕНО — срабатывание WAF или Staticache на фактическом нажатии пользователя.
+
+Следующий шаг:
+Продолжить анализ точного middleware pipeline и конфигурационных значений, не менять код воспроизведения и не запрашивать у пользователя уже известные сведения.
