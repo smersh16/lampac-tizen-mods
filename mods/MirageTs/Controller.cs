@@ -899,26 +899,44 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
     #endregion
 
-    static bool LooksLikeMediaPayload(byte[] data)
+    static bool LooksLikeMediaPayload(byte[] data, out bool playlist, out string detectedType)
     {
+        playlist = false;
+        detectedType = null;
         if (data == null || data.Length < 8)
             return false;
 
         int textLength = Math.Min(data.Length, 16);
         string prefix = Encoding.UTF8.GetString(data, 0, textLength);
         if (prefix.StartsWith("#EXTM3U", StringComparison.Ordinal))
+        {
+            playlist = true;
+            detectedType = "application/vnd.apple.mpegurl";
             return true;
+        }
 
         // MPEG-TS uses 188-byte packets beginning with the sync byte 0x47.
         if (data[0] == 0x47 ||
             (data.Length > 188 && data[188] == 0x47) ||
             (data.Length > 376 && data[376] == 0x47))
+        {
+            detectedType = "video/MP2T";
             return true;
+        }
 
         // ISO-BMFF initialization and media fragments.
         string box = Encoding.ASCII.GetString(data, 4, 4);
-        return box == "ftyp" || box == "styp" || box == "moof" ||
-            box == "moov" || box == "mdat" || box == "sidx";
+        if (box == "styp" || box == "moof" || box == "mdat" || box == "sidx")
+        {
+            detectedType = "video/iso.segment";
+            return true;
+        }
+        if (box == "ftyp" || box == "moov")
+        {
+            detectedType = "video/mp4";
+            return true;
+        }
+        return false;
     }
 
     #region goMovie
@@ -1070,8 +1088,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         return;
 
                     byte[] body = await response.BodyAsync().ConfigureAwait(false);
-                    if (!mediaLike && !LooksLikeMediaPayload(body))
-                        return;
+                    if (!mediaLike)
+                    {
+                        if (!LooksLikeMediaPayload(body, out bool sniffedPlaylist, out string detectedType))
+                            return;
+                        playlist = sniffedPlaylist;
+                        segment = !sniffedPlaylist && detectedType != "video/mp4";
+                        contentType = detectedType;
+                    }
 
                     var resource = MirageResourceCache.Register(response.Url, contentType);
                     if (resource == null)
