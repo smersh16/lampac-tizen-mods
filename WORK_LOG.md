@@ -1283,7 +1283,7 @@ Git:
 - Повторная команда seek того же target ограничена cooldown, а не запрещена на всё время сессии.
 
 Обнаруженные проблемы и ограничения:
-- Причина HTTP 403 не доказана как исключительно отсутствие Referer/User-Agent; CDN может применять дополнительные проверки.
+- Для исследованного CDN требования уже установлены экспериментально: playlist и init .mp4 требуют Origin, media .m4s — совместно Origin + Referer; Bearer и Accepts-Controls не требовались в контролируемых сериях. Эти выводы ограничены проверенными URL/сессиями.
 - Если CDN возвращает 403 даже с актуальными заголовками, fallback всё ещё завершится неудачей.
 - Seek target по-прежнему оценивается по фиксированным 6 секундам на сегмент; соответствие фактическому `EXTINF` не подтверждено.
 - Успешное воспроизведение целевого сегмента на клиенте не подтверждено.
@@ -1329,3 +1329,65 @@ Git:
 
 Следующий шаг:
 Проверить новый CI. При успехе перейти к runtime-проверке fallback и целевого сегмента на Lampac/Tizen.
+
+
+## [2026-12-18] — Передача Origin и восстановление session headers для незапрошенных ресурсов
+
+Цель:
+Устранить потерю обязательного Origin при fallback и покрыть случай, когда зарегистрированный HLS-ресурс ещё не запрашивался браузером и поэтому не имеет собственного набора request headers.
+
+Основание:
+- В lampac_logs-1.txt fallback для .m4s передавал Accept, Accept-Language, Referer, User-Agent, но не Origin; CDN отвечал HTTP 403.
+- В lampac_logs.txt для целевого .m4s fallback стартовал с пустым набором заголовков. После seek браузер начинал запрашивать другие сегменты того же upstream host.
+- В коде уже существовал однократный retry после появления заголовков конкретного resource ID, но заголовки соседних ресурсов не использовались.
+- В WORK_LOG сохранена экспериментальная матрица: playlist/init .mp4 — Origin; media .m4s — Origin + Referer. Bearer и Accepts-Controls в контролируемых сериях не требовались.
+
+Выполнено:
+- Добавлен Origin в allowlist захвата request headers.
+- Заголовки конкретного ресурса объединяются без потери ранее захваченных значений.
+- Добавлен временный session snapshot только Origin/Referer, индексированный по upstream authority (scheme + host + port). Snapshot формируется только из фактически наблюдавшихся Playwright Request/Response headers.
+- При fallback собственные заголовки ресурса имеют приоритет; session snapshot того же upstream authority заполняет только отсутствующие Origin/Referer. Между разными host данные не переносятся.
+- Повтор fallback теперь ожидает требуемый контекст: Origin для playlist/init .mp4, Origin + Referer для .m4s. Если первый fallback стартовал раньше появления контекста, он может повториться один раз после его фактического захвата.
+- Session snapshot очищается вместе с ресурсным cache state при очистке/создании новой player session.
+- Добавлена диагностика network-response-headers; в лог выводятся только имена разрешённых заголовков. Fallback сообщает источник набора (resource, session, resource+session) и имена пересылаемых заголовков без значений.
+- Обновлена документация MirageTs.
+
+Изменённые файлы:
+- mods/MirageTs/Controller.cs
+- mods/MirageTs/README.md
+- WORK_LOG.md
+- PROJECT_STATUS.md (будет актуализирован после проверки текущего CI)
+
+Проверки:
+- Статически проверены точки захвата Playwright Request/Response, объединение per-resource и per-authority session headers, retry condition и обе точки очистки session state.
+- GitHub Actions для нового HEAD ещё требуется проверить.
+- Локальная сборка в этой среде не запускалась.
+- Runtime-тест на Lampac/Tizen не выполнялся.
+
+Фактические результаты:
+- В коде теперь предусмотрена передача Origin из фактического browser request.
+- Для зарегистрированного, но ещё не запрошенного ресурса fallback может получить Origin/Referer из ранее наблюдавшихся запросов к тому же upstream authority.
+- Успешная CDN-докачка и воспроизведение целевого сегмента пока не подтверждены.
+
+Обнаруженные проблемы и ограничения:
+- Если до fallback не было ни одного запроса к тому же upstream authority с нужными заголовками, значения неоткуда получить; код не подставляет Origin/Referer константами.
+- Экспериментальные требования CDN относятся к проверенным URL/сессиям; поведение другого host должно оцениваться по runtime-логу.
+- Session headers хранятся только в памяти текущей player session и очищаются при её сбросе.
+
+Принятые решения:
+- Не копировать Cookie/Authorization вручную; APIRequestContext остаётся связанным с BrowserContext.
+- Не добавлять Bearer и Accepts-Controls без нового подтверждения.
+- Не менять HLS rewrite, ResourceCache identity/hash, seek formula/cooldown, remux, TS/fMP4 pipeline и pause flow.
+- Не логировать значения заголовков, cookies, signed URL и query string.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО — код и документация опубликованы; CI и runtime ожидают проверки.
+
+Git:
+- Ветка: fix/miragets-diag-lifecycle.
+- Кодовые commits: d92ce036e31045d678e2a8027a6013f31303deb8, e1e9c957b74d9db0b62d7d01261be1b10fcc67e3, 13a7b479e5c251e5d4a1a6333b83e84940a8fe1c.
+- Документационные commits: 8bdea769e68379f47286607d72e7d095fe653ef9, 45e1f0b58317de185fdd69a9d0c14ad9f4725231.
+- Push подтверждён ответами GitHub Contents API; основная ветка не менялась, PR не создавался.
+
+Следующий шаг:
+Проверить CI на итоговом HEAD. После успешной сборки выполнить runtime-тест на том же сценарии: fallback для отсутствующего .m4s, появление sibling request headers, повтор fallback с Origin + Referer, сохранение целевого resource ID, cache-wait=available, local-trans=200.
