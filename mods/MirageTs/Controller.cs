@@ -1397,13 +1397,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             };
 
             Diag("player-navigation", "goto_requested; endpoint=https://kinogo-fun.tv/");
-            var navigationTask = PlaywrightBase.GotoAsync(page, "https://kinogo-fun.tv/");
-            _ = navigationTask.ContinueWith(task =>
-            {
-                if (task.IsFaulted) DiagException("player-navigation", task.Exception?.GetBaseException());
-                else if (task.IsCanceled) Diag("player-navigation", "goto_canceled");
-                else Diag("player-navigation", "goto_completed");
-            }, TaskScheduler.Default);
+            PlaywrightBase.GotoAsync(page, "https://kinogo-fun.tv/");
 
             try { await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
             catch (TimeoutException)

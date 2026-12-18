@@ -778,7 +778,7 @@ Git verification after the 2026-12-18 documentation update:
 - Playwright теперь фиксирует релевантные request/request-failed, ошибки JS/console, main-frame navigation и открытие WS.
 - POST /movies/: логируются endpoint mapping, status, content type и только структура JSON; тело запроса/ответа не выводится.
 - Добавлена диагностика iframe response, media candidate rejection, resource registration failure, captured resources и агрегатных счётчиков при timeout.
-- Добавлена фиксация результата фонового GotoAsync; механизм получения потока, pause, seek и timeout не меняются.
+- Добавлен лог начала GotoAsync; фактическое завершение навигации отслеживается через FrameNavigated, RequestFailed и PageError. Вызов GotoAsync сохранён без изменения.
 - Ошибки и сообщения консоли очищаются от URL и известных секретных полей; длинные opaque values редактируются.
 
 Изменённые файлы:
@@ -813,3 +813,12 @@ Git:
 
 Следующий шаг:
 Проверить CI, затем один раз воспроизвести проблему и передать полный блок [Mirage] от index-request до ошибки.
+
+
+## 2026-12-18 — Исправление compile error в диагностике
+
+- GitHub Actions #148 для commit f772d969f6ce69ab1eddc47b96d1a68c9828f169 завершился failure.
+- Единственная ошибка MirageTs: CS0815 в Controller.cs — PlaywrightBase.GotoAsync возвращает void, поэтому результат нельзя присвоить var navigationTask.
+- Исправлено: сохранён исходный вызов PlaywrightBase.GotoAsync без присваивания; оставлены безопасные события player-navigation (запрос перехода и FrameNavigated), network-failed и player-page-error.
+- Логика получения потока, таймаут, pause, seek и обработка сегментов не менялись.
+- Следующий шаг: повторный GitHub Actions и проверка полного build job.
