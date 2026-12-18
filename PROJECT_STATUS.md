@@ -102,3 +102,38 @@
 - Статус: В ПРОЦЕССЕ; ожидается CI run `50311488331`, runtime-докачка CDN не проверена.
 - Fallback GET ограничен 10 секундами при локальном ожидании 20 секунд, чтобы после ошибки оставалось время для seek.
 - Runtime CDN-тест и проверка воспроизведения на Tizen не выполнены.
+
+
+## Обновление — 2026-12-18: ранний capture заголовков и повтор fallback/seek
+
+Последнее состояние feature branch:
+- Ветка: `fix/miragets-diag-lifecycle`.
+- Предыдущий подтверждённый HEAD: `c3d157a12ed0406455dae43b7b87cc1d34cbaebe`.
+- Предыдущий кодовый commit `4eabde6afb736861bb8352f0dba9380eee2f51ea`: GitHub Actions run `50311678183` завершился `completed / success`.
+- Новые commits в этой сессии: `ce867692634673ae58ab04f52a375db374da3e5d` (ResourceCache URL lookup), `6a3bad99c37adf86876d99c8378eae243bea51da` (request header capture, fallback task eviction, seek cooldown), `efa5c8ebf85ccea16c621f3bfe4d7533841e4c3a` (retry fallback after headers arrive).
+
+Изменения:
+- `MirageResourceCache.TryGetByUrl` находит уже зарегистрированный URL без регистрации посторонних ресурсов.
+- Playwright `Request` сохраняет разрешённые заголовки до получения upstream response.
+- Если fallback начался без заголовков, а они появились позже, текущий `WaitCacheFile` повторяет fallback один раз.
+- Неудачная Lazy-задача удаляется условно по совпадению ключа и объекта задачи; успешная остаётся для совместного использования.
+- Seek того же target можно повторить после 8 секунд; параллельные запросы в cooldown не дублируют команду.
+
+Границы:
+- Не менялись HLS rewrite, ResourceCache identity, remux, TS/fMP4 обработка и pause flow.
+- Формула seek остаётся `index * 6 - 10`; расчёт по `EXTINF` не реализован.
+- Наличие корректных заголовков не гарантирует, что CDN примет fallback GET.
+- Взаимодействие с Player 2 / AllPlay не менялось: формат seek postMessage сохранён.
+
+Статусы:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: изменения опубликованы в feature branch.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: CI run `50311678183` для предыдущего кодового commit `4eabde6` завершился success.
+- ЗАПЛАНИРОВАНО: CI для новых commits и runtime-тест на Lampac/Tizen.
+- НЕ ПОДТВЕРЖДЕНО: успешная докачка проблемного сегмента и end-to-end playback.
+
+Следующий шаг:
+1. Проверить GitHub Actions для текущего HEAD feature branch.
+2. При успешной сборке развернуть сборку на Lampac.
+3. Проверить захват request headers до response, fallback retry и local-trans 200 для того же целевого resource ID.
+4. Если fallback остаётся 403 с заголовками, исследовать дополнительные требования CDN; не предполагать, что проблема решена одним Referer/User-Agent.
+5. Отдельно оценить фактическую длительность сегментов и seek target по `EXTINF`.
