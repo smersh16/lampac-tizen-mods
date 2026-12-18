@@ -6,10 +6,10 @@
 
 - Основной репозиторий: https://github.com/smersh16/lampac-tizen-mods
 - Рабочая ветка: `fix/miragets-diag-lifecycle` (от `fix/miragets-resource-mapping`).
-- Последний кодовый commit: `4eabde6afb736861bb8352f0dba9380eee2f51ea` (fallback APIRequest timeout 10 секунд, с резервом времени для seek). Предыдущий кодовый commit: `298ffea96c7f19e0c07b8a13165702fec0c6af93`; более ранние: `88123361beb82cdc159212d4a14f87f55ca38054`, `13ec84d046e965c4ece7386112efd94604dbb2d8`, `f92e967c6508070a368bf574b47d46628f540fe5`, `7b5e75fba018390249e80b03e6334554f7f5ffb1`. База feature branch: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`.
+- Последний кодовый commit на момент предыдущего обновления: `4eabde6afb736861bb8352f0dba9380eee2f51ea` (fallback APIRequest timeout 10 секунд, с резервом времени для seek). Актуальные последующие кодовые commits зафиксированы ниже в обновлении от 18.12.2026; более ранние: `88123361beb82cdc159212d4a14f87f55ca38054`, `13ec84d046e965c4ece7386112efd94604dbb2d8`, `f92e967c6508070a368bf574b47d46628f540fe5`, `7b5e75fba018390249e80b03e6334554f7f5ffb1`. База feature branch: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`.
 - Исследовательский репозиторий: https://github.com/smersh16/br
 - Исследовательская ветка: `main`
-- Подтверждённый HEAD исследовательского репозитория: `b22ceb53a8553feb71b0dc04079e6eaeeddc4452`
+- Подтверждённый HEAD исследовательского репозитория на 18.12.2026: `cbc4aba63c9344b5483cba7602dbfcc1d897ea5c`
 
 ## Подтверждённое состояние
 
@@ -142,6 +142,50 @@
 ## Обновление — 2026-12-18: исправление CI №203
 
 - CI №203 / run `50325133741` завершился failure: MirageTs CS0165 — `retrySeek` мог быть неинициализирован при short-circuit выражении.
-- Исправление: `retrySeek` теперь инициализируется до выражения `&&`; поведение seek не меняется.
-- Commit: `aba1fc7afbb97fea9788facfd71f4cdc46941560`.
-- Статус исправления: ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО; ожидается повторный CI.
+- Исправление: `retrySeek` инициализируется до выражения `&&`; поведение seek не меняется.
+- Commit: `aba1fc7afbb97fea9788facfd71f4cdc46941560`; повторный CI run `50326943078` завершился `completed / success`.
+- Последующий HEAD `5be813526211379b7f762cae18f77dd4b78e7ec8` также собран успешно: run `50326982448`.
+- Статус исправления: ВЫПОЛНЕНО И ПРОВЕРЕНО.
+
+
+## Актуализация — 2026-12-18: Origin и session-level fallback headers
+
+Текущая версия:
+- Рабочая ветка: fix/miragets-diag-lifecycle.
+- Последний подтверждённый HEAD до этого документационного обновления: 8b7eaa04497b76ccbf194426f0f02052105efd06.
+- Последний кодовый commit: 13a7b479e5c251e5d4a1a6333b83e84940a8fe1c.
+- Предыдущие кодовые commits этого изменения: d92ce036e31045d678e2a8027a6013f31303deb8, e1e9c957b74d9db0b62d7d01261be1b10fcc67e3.
+- Документационные commits: 8bdea769e68379f47286607d72e7d095fe653ef9, 45e1f0b58317de185fdd69a9d0c14ad9f4725231, 8b7eaa04497b76ccbf194426f0f02052105efd06.
+- Исследовательский репозиторий smersh16/br, main: HEAD cbc4aba63c9344b5483cba7602dbfcc1d897ea5c. Проверены lampac_logs.txt, lampac_logs-1.txt и содержимое mirage/.
+
+Подтверждённая причина предыдущих 403:
+- В fallback allowlist отсутствовал Origin.
+- Для исследованных CDN URL матрица WORK_LOG показывает: playlist и init .mp4 требуют Origin; media .m4s требует Origin + Referer. Bearer и Accepts-Controls не требовались в контролируемых сериях.
+- В новом runtime-логе один из cache-miss ресурсов начинал fallback до того, как браузер запросил именно этот сегмент; fallback не имел resource-specific headers. После seek браузер начинал загружать другие сегменты того же upstream host.
+
+Изменения в Controller.cs:
+- Origin добавлен в allowlist.
+- Per-resource headers объединяются, а не теряют ранее сохранённые значения.
+- Origin/Referer из фактических Playwright Request/Response сохраняются также в session snapshot по upstream authority (scheme + host + port).
+- Для незапрошенного resource fallback объединяет собственные заголовки с ранее наблюдавшимися Origin/Referer только того же upstream authority; per-resource значения имеют приоритет.
+- Retry после первой попытки теперь проверяет наличие контекста: Origin для playlist/init .mp4, Origin + Referer для .m4s. Повтор выполняется один раз, когда требуемые заголовки фактически появились.
+- Session snapshot очищается при очистке cache и старте новой player session.
+- Добавлена диагностика network-response-headers; значения заголовков не выводятся.
+- Не менялись HLS rewrite, ResourceCache identity/hash, seek formula/cooldown, remux, TS/fMP4 pipeline и pause flow. Cookie/Authorization вручную не копируются.
+
+Документация:
+- Обновлены mods/MirageTs/README.md и WORK_LOG.md.
+- WORK_LOG дополнен уточнением экспериментальных требований CDN и ограничений их применимости.
+
+Проверки и статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: код опубликован в feature branch.
+- Статический просмотр новых точек захвата, объединения, retry и очистки выполнен.
+- GitHub Actions run `50341541028` для кодового commit `13a7b479e5c251e5d4a1a6333b83e84940a8fe1c` был `in_progress` при последней проверке.
+- GitHub Actions run `50341665836` для документационного commit `8b7eaa04497b76ccbf194426f0f02052105efd06` был `queued` при последней проверке.
+- Локальная сборка не запускалась; runtime на Lampac/Tizen не выполнялся.
+
+Следующий шаг:
+1. Дождаться CI для текущего HEAD и проверить все jobs.
+2. Если сборка успешна, развернуть ветку на Lampac.
+3. Проверить целевой сценарий: первоначальный fallback без контекста → seek → захват Origin/Referer соседнего ресурса того же upstream host → один retry → CDN HTTP 200 → сохранение целевого resource ID → cache-wait available → local-trans 200.
+4. Если контекст не появляется или CDN продолжает возвращать 403, использовать network-response-headers и header_source/forwarded_headers для локализации; значения заголовков не выводить.
