@@ -1383,10 +1383,21 @@ public class MirageController : BaseOnlineController<ModuleConf>
         PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; endpoint={SafeEndpoint(uri)}");
         try
         {
+            // Replacing the Playwright page invalidates every resource ID from the previous
+            // session. Do not leave its HLS URL eligible for reuse if the new player fails.
+            curenthsl = default;
+            curentUhd = false;
+            PlayerDiag("player-session", "invalidated; reason=replacement");
+
             var browser = new PlaywrightBrowser();
 
             if (page != null)
-                await page.CloseAsync();
+            {
+                var previousPage = page;
+                await previousPage.CloseAsync();
+                if (ReferenceEquals(page, previousPage))
+                    page = null;
+            }
 
             MirageResourceCache.Clear();
             resourceFallbackHeaders.Clear();
@@ -1744,7 +1755,21 @@ public class MirageController : BaseOnlineController<ModuleConf>
             catch (TimeoutException)
             {
                 PlayerDiag("player", $"timeout; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}; page_url={SafeEndpoint(page?.Url)}");
-                if (page != null) await page.CloseAsync();
+                var failedPage = page;
+                if (failedPage != null)
+                {
+                    try { await failedPage.CloseAsync(); }
+                    catch (Exception closeEx) { PlayerDiagException("player-close", closeEx); }
+                    if (ReferenceEquals(page, failedPage))
+                        page = null;
+                }
+                curenthsl = default;
+                curentUhd = false;
+                MirageResourceCache.Clear();
+                resourceFallbackHeaders.Clear();
+                resourceFallbackSessionHeaders.Clear();
+                resourceFallbackTasks.Clear();
+                PlayerDiag("player-session", "invalidated; reason=initial_capture_timeout");
                 return default;
             }
 
@@ -1759,7 +1784,21 @@ public class MirageController : BaseOnlineController<ModuleConf>
         catch (Exception ex)
         {
             PlayerDiagException("player", ex);
-            if (page != null) await page.CloseAsync();
+            var failedPage = page;
+            if (failedPage != null)
+            {
+                try { await failedPage.CloseAsync(); }
+                catch (Exception closeEx) { PlayerDiagException("player-close", closeEx); }
+                if (ReferenceEquals(page, failedPage))
+                    page = null;
+            }
+            curenthsl = default;
+            curentUhd = false;
+            MirageResourceCache.Clear();
+            resourceFallbackHeaders.Clear();
+            resourceFallbackSessionHeaders.Clear();
+            resourceFallbackTasks.Clear();
+            PlayerDiag("player-session", "invalidated; reason=initialization_exception");
             return default;
         }
     }
