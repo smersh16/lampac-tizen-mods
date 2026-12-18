@@ -463,21 +463,31 @@ public class MirageController : BaseOnlineController<ModuleConf>
     async Task<string> WaitCacheFile(string resourceId)
     {
         curenthsl.lastreq = DateTime.Now;
+        var sw = Stopwatch.StartNew();
         if (!MirageResourceCache.TryGet(resourceId, out var resource))
+        {
+            Diag("cache-wait", $"resource={resourceId}; result=unknown_resource_id; elapsed_ms={sw.ElapsedMilliseconds}");
             return null;
+        }
+
         string path = resource.CachePath;
         string name = Path.GetFileName(new Uri(resource.Url).AbsolutePath);
         int.TryParse(Regex.Match(name, "seg-([0-9]+)").Groups[1].Value, out int indexSeg);
+        bool initialHit = System.IO.File.Exists(path);
+        Diag("cache-wait", $"resource={resourceId}; result={(initialHit ? "cache_hit" : "cache_miss")}; type={resource.ContentType}; extension={resource.Extension}; segment_index={indexSeg}");
         var timeout = TimeSpan.FromSeconds(20);
-        var sw = Stopwatch.StartNew();
+        int seekAttempts = 0;
         while (!System.IO.File.Exists(path) && sw.Elapsed < timeout)
         {
             if (indexSeg > 0)
             {
                 int seek = (indexSeg * 6) - 10;
-                if (seek > 90 && curenthsl.lastseek != seek && page != null)
+                bool shouldSeek = seek > 90 && curenthsl.lastseek != seek && page != null;
+                if (shouldSeek)
                 {
                     curenthsl.lastseek = seek;
+                    seekAttempts++;
+                    Diag("cache-seek", $"resource={resourceId}; decision=request; segment_index={indexSeg}; seek_seconds={seek}; attempt={seekAttempts}");
                     try
                     {
                         await page.EvaluateAsync(@"() =>
@@ -485,15 +495,19 @@ public class MirageController : BaseOnlineController<ModuleConf>
                               JSON.stringify({ api: ""seek"", value: " + seek + @" }),
                               ""*""
                             );");
+                        Diag("cache-seek", $"resource={resourceId}; result=sent; seek_seconds={seek}");
                     }
-                    catch { }
+                    catch (Exception ex) { DiagException("cache-seek", ex); }
                 }
+                else if (seek > 90)
+                    Diag("cache-seek", $"resource={resourceId}; decision=skipped; segment_index={indexSeg}; seek_seconds={seek}; already_requested={curenthsl.lastseek == seek}; page_available={page != null}");
                 await Task.Delay(4_000);
             }
             else await Task.Delay(1_000);
         }
         bool exists = System.IO.File.Exists(path);
-        Diag("cache", $"wait resource={resourceId}; exists={exists}; elapsed_ms={sw.ElapsedMilliseconds}; bytes={(exists ? new FileInfo(path).Length : 0)}");
+        long bytes = exists ? new FileInfo(path).Length : 0;
+        Diag("cache-wait", $"resource={resourceId}; result={(exists ? "available" : "timeout")}; elapsed_ms={sw.ElapsedMilliseconds}; bytes={bytes}; seek_attempts={seekAttempts}");
         return exists ? path : null;
     }
 
@@ -521,18 +535,33 @@ public class MirageController : BaseOnlineController<ModuleConf>
     [Route("lite/mirage/trans/{resourceId}")]
     async public Task<ActionResult> Trans(string resourceId)
     {
+        var requestTimer = Stopwatch.StartNew();
+        Diag("local-trans", $"request; resource={resourceId}");
         if (await IsRequestBlocked(rch: false))
             return badInitMsg;
         if (!MirageResourceCache.TryGet(resourceId, out var resource))
+        {
+            Diag("local-trans", $"result=404; reason=unknown_resource_id; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return NotFound();
+        }
         string path = await WaitCacheFile(resourceId);
         if (path == null)
+        {
+            Diag("local-trans", $"result=404; reason=cache_file_unavailable; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return NotFound();
+        }
         byte[] data = await ReadBytesRetry(path);
         if (data == null)
+        {
+            Diag("local-trans", $"result=502; reason=cache_read_failed; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return StatusCode(502);
+        }
         if (IsPlaylist(resource))
+        {
+            Diag("local-trans", $"result=200; kind=playlist; resource={resourceId}; bytes={data.Length}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return Content(RewritePlaylist(Encoding.UTF8.GetString(data), resource.Url, false), "application/vnd.apple.mpegurl");
+        }
+        Diag("local-trans", $"result=200; kind=media; resource={resourceId}; content_type={ResourceContentType(resource)}; bytes={data.Length}; range_requested={Request.Headers.ContainsKey("Range")}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
         return File(data, ResourceContentType(resource), enableRangeProcessing: true);
     }
     
@@ -721,20 +750,34 @@ public class MirageController : BaseOnlineController<ModuleConf>
     [Route("lite/mirage/ts/{resourceId}")]
     async public Task<ActionResult> TsTrans(string resourceId)
     {
+        var requestTimer = Stopwatch.StartNew();
+        Diag("local-ts", $"request; resource={resourceId}");
         if (await IsRequestBlocked(rch: false))
             return badInitMsg;
         if (!MirageResourceCache.TryGet(resourceId, out var resource))
+        {
+            Diag("local-ts", $"result=404; reason=unknown_resource_id; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return NotFound();
+        }
 
         string path = await WaitCacheFile(resourceId);
         if (path == null)
+        {
+            Diag("local-ts", $"result=404; reason=cache_file_unavailable; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return NotFound();
+        }
         byte[] data = await ReadBytesRetry(path);
         if (data == null)
+        {
+            Diag("local-ts", $"result=502; reason=cache_read_failed; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return StatusCode(502);
+        }
 
         if (IsPlaylist(resource))
+        {
+            Diag("local-ts", $"result=200; kind=playlist; resource={resourceId}; bytes={data.Length}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return Content(RewritePlaylist(Encoding.UTF8.GetString(data), resource.Url, true), "application/vnd.apple.mpegurl");
+        }
 
         bool isFmp4Segment = resource.Extension == ".m4s" ||
             (resource.ContentType ?? string.Empty).Contains("video/iso.segment", StringComparison.OrdinalIgnoreCase);
@@ -1066,7 +1109,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
             page.Response += async (sender, response) =>
             {
-                if (response.Request.Method != "GET" || response.Status < 200 || response.Status >= 300)
+                if (response.Request.Method != "GET")
                     return;
 
                 try
@@ -1092,11 +1135,17 @@ public class MirageController : BaseOnlineController<ModuleConf>
                          response.Request.ResourceType == "fetch" ||
                          response.Request.ResourceType == "media");
 
-                    if (init.debug && (mediaLike || opaqueCandidate || response.Url.Contains("datavex")))
-                        Diag("network", $"GET {SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
-
                     if (!mediaLike && !opaqueCandidate)
                         return;
+
+                    if (response.Status < 200 || response.Status >= 300)
+                    {
+                        Diag("network-response", $"GET {SafeEndpoint(response.Url)}; result=http_error; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
+                        return;
+                    }
+
+                    if (init.debug)
+                        Diag("network", $"GET {SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
 
                     byte[] body = await response.BodyAsync().ConfigureAwait(false);
                     if (!mediaLike)
@@ -1134,6 +1183,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (segment && !tcsPageResponse.Task.IsCompleted)
                     {
                         tcsPageResponse.TrySetResult(true);
+                        Diag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; bytes={body.Length}");
                         try
                         {
                             await page.EvaluateAsync(@"() =>
@@ -1141,6 +1191,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                                   JSON.stringify({ api: ""pause"" }),
                                   ""*""
                                 );").ConfigureAwait(false);
+                            Diag("player-pause", $"result=sent; resource={resource.Id}");
                         }
                         catch (Exception ex) { DiagException("player-pause", ex); }
                     }
