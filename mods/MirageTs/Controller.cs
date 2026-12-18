@@ -1142,7 +1142,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     pendingDuration = null;
                 }
                 else
+                {
                     timingValid = false;
+                    var resourceMatch = Regex.Match(local, @"/lite/mirage/(?:ts|trans)/([^/?#]+)$");
+                    if (resourceMatch.Success)
+                        resourceSeekPositions.TryRemove(resourceMatch.Groups[1].Value, out _);
+                }
 
                 if (canRemux)
                 {
