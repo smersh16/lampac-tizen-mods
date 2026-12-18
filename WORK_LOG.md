@@ -1125,3 +1125,35 @@ Git:
 - Runtime поведение ещё не проверено: нужен запуск Lampac с `debug: true` и один выбор серии на Tizen.
 - README, PROJECT_STATUS и WORK_LOG обновлены; изменения документации не меняют код. CI run #162 подтверждает именно кодовый commit 77c5870.
 - Следующий шаг: получить `[pipeline] first-module`, `[pipeline] second-module`, `[pipeline] response` и сопоставить их с `video-request`.
+
+
+## [2026-12-18] — Защита жизненного цикла диагностического контекста
+
+Цель:
+Устранить падение Lampac, вызванное чтением HttpContext.TraceIdentifier из отложенных Playwright callbacks после завершения HTTP-запроса.
+
+Выполнено:
+- В начале Video() и DatavexProbe() захватывается TraceIdentifier; callbacks получают строковый идентификатор через замыкание.
+- Diag() и DiagException() сделаны no-throw: сбой диагностического форматирования или записи не выходит в обработчик Playwright.
+- goMovie() использует локальные PlayerDiag/PlayerDiagException с захваченным TraceIdentifier; события PageError, Console, FrameNavigated и WebSocket дополнительно защищены.
+- DatavexProbe Response callback сообщает диагностические исключения безопасным способом.
+- MiddlewareDiagnostic захватывает TraceIdentifier до Response.OnCompleted и защищает запись итоговой строки.
+- Изменения ограничены диагностикой; логика захвата HLS и воспроизведения не менялась.
+
+Изменённые файлы:
+- mods/MirageTs/Controller.cs
+- mods/MirageTs/ModInit.cs
+- mods/MirageTs/README.md
+- PROJECT_STATUS.md
+- WORK_LOG.md
+
+Проверки:
+- Статический анализ и CI будут зафиксированы после публикации изменений в отдельной ветке.
+- Runtime на Lampac и Android/Tizen ещё не выполнялся.
+
+Статус:
+- В ПРОЦЕССЕ — изменения подготовлены; CI и runtime не подтверждены.
+
+Git:
+- Базовый commit: f973c0433e5d031f0ac0c7b8cf2161a4413c8138.
+- Рабочая ветка: fix/miragets-diag-lifecycle.
