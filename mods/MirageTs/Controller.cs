@@ -12,6 +12,7 @@ using Shared.PlaywrightCore;
 using Shared.Services.RxEnumerate;
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -29,6 +30,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static Timer timer;
     static (string hls, long id_file, string token_movie, int lastseek, DateTime lastreq) curenthsl = new();
     static object locker = new();
+    static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackHeaders = new();
+    static readonly ConcurrentDictionary<string, Lazy<Task<bool>>> resourceFallbackTasks = new();
 
     string CaptureTraceId()
     {
@@ -127,6 +130,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     curenthsl = default;
 
                     MirageResourceCache.Clear();
+            resourceFallbackHeaders.Clear();
+            resourceFallbackTasks.Clear();
                 }
                 catch { }
             }
@@ -580,6 +585,111 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     #region cache helpers
+    static void RememberResourceRequestHeaders(string resourceId, IReadOnlyDictionary<string, string> source)
+    {
+        if (string.IsNullOrEmpty(resourceId) || source == null)
+            return;
+
+        var safe = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string[] allowed = { "accept", "accept-language", "referer", "user-agent" };
+        foreach (string name in allowed)
+            if (source.TryGetValue(name, out string value) && !string.IsNullOrWhiteSpace(value))
+                safe[name] = value;
+
+        if (safe.Count > 0)
+            resourceFallbackHeaders[resourceId] = safe;
+    }
+
+    async Task<bool> TryDownloadResource(MirageResourceCache.Resource resource, string reason, string traceId = null)
+    {
+        if (resource == null)
+            return false;
+        if (System.IO.File.Exists(resource.CachePath))
+            return true;
+
+        var attempt = resourceFallbackTasks.GetOrAdd(
+            resource.Id,
+            _ => new Lazy<Task<bool>>(
+                () => DownloadResourceFallback(resource, reason, traceId),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+
+        return await attempt.Value.ConfigureAwait(false);
+    }
+
+    async Task<bool> DownloadResourceFallback(MirageResourceCache.Resource resource, string reason, string traceId)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            if (System.IO.File.Exists(resource.CachePath))
+                return true;
+
+            var currentPage = page;
+            if (currentPage == null)
+            {
+                Diag("cache-fallback", $"failed; resource={resource.Id}; reason=page_unavailable; trigger={reason}", traceId);
+                return false;
+            }
+
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (resourceFallbackHeaders.TryGetValue(resource.Id, out var remembered))
+                foreach (var header in remembered)
+                    headers[header.Key] = header.Value;
+
+            Diag("cache-fallback", $"start; resource={resource.Id}; trigger={reason}; forwarded_headers={string.Join(",", headers.Keys)}", traceId);
+            var response = await currentPage.Context.APIRequest.GetAsync(
+                resource.Url,
+                new APIRequestContextGetOptions
+                {
+                    Headers = headers,
+                    Timeout = 20000
+                }).ConfigureAwait(false);
+
+            if (response.Status != 200)
+            {
+                Diag("cache-fallback", $"failed; resource={resource.Id}; result=http_status; status={response.Status}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                return false;
+            }
+
+            byte[] body = await response.BodyAsync().ConfigureAwait(false);
+            if (body == null || body.Length < 8)
+            {
+                Diag("cache-fallback", $"failed; resource={resource.Id}; result=empty_or_short_body; bytes={body?.Length ?? 0}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                return false;
+            }
+
+            string responseType = response.Headers.TryGetValue("content-type", out var ct) ? ct : string.Empty;
+            bool valid;
+            if (IsPlaylist(resource))
+                valid = Encoding.UTF8.GetString(body, 0, Math.Min(body.Length, 16)).StartsWith("#EXTM3U", StringComparison.Ordinal);
+            else if (resource.Extension == ".ts" || resource.Extension == ".m4s" ||
+                (resource.ContentType ?? string.Empty).Contains("video/mp2t", StringComparison.OrdinalIgnoreCase) ||
+                (resource.ContentType ?? string.Empty).Contains("video/iso.segment", StringComparison.OrdinalIgnoreCase))
+                valid = LooksLikeMediaPayload(body, out _, out _);
+            else
+                valid = !responseType.Contains("text/html", StringComparison.OrdinalIgnoreCase);
+
+            if (!valid)
+            {
+                Diag("cache-fallback", $"failed; resource={resource.Id}; result=body_validation_failed; content_type={responseType}; bytes={body.Length}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(resource.ContentType) && !string.IsNullOrWhiteSpace(responseType))
+                resource.ContentType = responseType;
+
+            MirageResourceCache.Save(resource, body);
+            Diag("cache-fallback", $"success; resource={resource.Id}; status={response.Status}; bytes={body.Length}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DiagException("cache-fallback", ex, traceId);
+            Diag("cache-fallback", $"failed; resource={resource.Id}; result=exception; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+            return false;
+        }
+    }
+
     /// <summary>Ждёт появления ресурса, захваченного Playwright, при необходимости перематывая плеер.</summary>
     async Task<string> WaitCacheFile(string resourceId)
     {
@@ -598,8 +708,19 @@ public class MirageController : BaseOnlineController<ModuleConf>
         Diag("cache-wait", $"resource={resourceId}; result={(initialHit ? "cache_hit" : "cache_miss")}; type={resource.ContentType}; extension={resource.Extension}; segment_index={indexSeg}");
         var timeout = TimeSpan.FromSeconds(20);
         int seekAttempts = 0;
+        bool fallbackAttempted = false;
         while (!System.IO.File.Exists(path) && sw.Elapsed < timeout)
         {
+            if (!fallbackAttempted)
+            {
+                fallbackAttempted = true;
+                if (sw.Elapsed < TimeSpan.FromSeconds(1))
+                    await Task.Delay(TimeSpan.FromSeconds(1) - sw.Elapsed).ConfigureAwait(false);
+
+                if (await TryDownloadResource(resource, "cache_miss", CaptureTraceId()).ConfigureAwait(false))
+                    break;
+            }
+
             if (indexSeg > 0)
             {
                 int seek = (indexSeg * 6) - 10;
@@ -1368,10 +1489,50 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         return;
                     }
 
+                    var resource = mediaLike ? MirageResourceCache.Register(response.Url, contentType) : null;
+                    if (resource != null)
+                        RememberResourceRequestHeaders(resource.Id, response.Request.Headers);
+
                     if (init.debug)
                         PlayerDiag("network", $"GET {SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
 
-                    byte[] body = await response.BodyAsync().ConfigureAwait(false);
+                    byte[] body;
+                    try
+                    {
+                        body = await response.BodyAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        PlayerDiagException("network-cache-body", ex);
+                        if (resource != null && (playlist || segment || mediaLike) &&
+                            await TryDownloadResource(resource, "body_read_failed", traceId).ConfigureAwait(false))
+                        {
+                            Interlocked.Increment(ref capturedResources);
+                            PlayerDiag("network-cache", $"saved_by_fallback; resource={resource.Id}; type={resource.ContentType}; bytes={new FileInfo(resource.CachePath).Length}");
+                            if (playlist)
+                            {
+                                lock (locker)
+                                    if (masterResourceId == null)
+                                        masterResourceId = resource.Id;
+                            }
+                            if (segment && !tcsPageResponse.Task.IsCompleted)
+                            {
+                                tcsPageResponse.TrySetResult(true);
+                                PlayerDiag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; source=fallback");
+                                try
+                                {
+                                    await page.EvaluateAsync(@"() =>
+                                        document.getElementById('player').contentWindow.postMessage(
+                                          JSON.stringify({ api: ""pause"" }),
+                                          ""*""
+                                        );").ConfigureAwait(false);
+                                    PlayerDiag("player-pause", $"result=sent; resource={resource.Id}");
+                                }
+                                catch (Exception pauseEx) { PlayerDiagException("player-pause", pauseEx); }
+                            }
+                        }
+                        return;
+                    }
                     if (!mediaLike)
                     {
                         if (!LooksLikeMediaPayload(body, out bool sniffedPlaylist, out string detectedType))
@@ -1393,7 +1554,6 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         contentType = opaqueType;
                     }
 
-                    var resource = MirageResourceCache.Register(response.Url, contentType);
                     if (resource == null)
                     {
                         PlayerDiag("network-cache", $"ignored; reason=resource_registration_failed; endpoint={SafeEndpoint(response.Url)}; content_type={contentType}; bytes={body.Length}");
