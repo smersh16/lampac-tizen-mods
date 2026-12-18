@@ -460,28 +460,17 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     #region cache helpers
-    /// <summary>Ждёт, пока Playwright сохранит файл в cache/mirage; при необходимости перематывает плеер.</summary>
-    async Task<string> WaitCacheFile(string fileName)
+    /// <summary>Ждёт появления ресурса, захваченного Playwright, при необходимости перематывая плеер.</summary>
+    async Task<string> WaitCacheFile(string resourceId)
     {
         curenthsl.lastreq = DateTime.Now;
-
-        string path = $"cache/mirage/{fileName}";
-        int.TryParse(Regex.Match(fileName, "seg-([0-9]+)").Groups[1].Value, out int indexSeg);
-
-        if (indexSeg > 20)
-        {
-            try
-            {
-                string oldpath = $"cache/mirage/{fileName.Replace($"seg-{indexSeg}", $"seg-{indexSeg - 4}")}";
-                if (System.IO.File.Exists(oldpath))
-                    System.IO.File.Delete(oldpath);
-            }
-            catch { }
-        }
-
+        if (!MirageResourceCache.TryGet(resourceId, out var resource))
+            return null;
+        string path = resource.CachePath;
+        string name = Path.GetFileName(new Uri(resource.Url).AbsolutePath);
+        int.TryParse(Regex.Match(name, "seg-([0-9]+)").Groups[1].Value, out int indexSeg);
         var timeout = TimeSpan.FromSeconds(20);
         var sw = Stopwatch.StartNew();
-
         while (!System.IO.File.Exists(path) && sw.Elapsed < timeout)
         {
             if (indexSeg > 0)
@@ -490,32 +479,22 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 if (seek > 90 && curenthsl.lastseek != seek && page != null)
                 {
                     curenthsl.lastseek = seek;
-
                     try
                     {
-                        await page.EvaluateAsync(@"() => 
-                                document.getElementById('player').contentWindow.postMessage(
-                                  JSON.stringify({
-                                    api: ""seek"",
-                                    value: " + seek + @"
-                                  }),
-                                  ""*""
-                                );
-                            ");
+                        await page.EvaluateAsync(@"() =>
+                            document.getElementById('player').contentWindow.postMessage(
+                              JSON.stringify({ api: ""seek"", value: " + seek + @" }),
+                              ""*""
+                            );");
                     }
                     catch { }
                 }
-
                 await Task.Delay(4_000);
             }
-            else
-            {
-                await Task.Delay(1_000);
-            }
+            else await Task.Delay(1_000);
         }
-
         bool exists = System.IO.File.Exists(path);
-        Diag("cache", $"wait file={fileName}; exists={exists}; elapsed_ms={sw.ElapsedMilliseconds}; bytes={(exists ? new FileInfo(path).Length : 0)}");
+        Diag("cache", $"wait resource={resourceId}; exists={exists}; elapsed_ms={sw.ElapsedMilliseconds}; bytes={(exists ? new FileInfo(path).Length : 0)}");
         return exists ? path : null;
     }
 
@@ -540,37 +519,24 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
     [HttpGet]
     [AllowAnonymous]
-    [Route("lite/mirage/trans/{fileName}")]
-    async public Task<ActionResult> Trans(string fileName)
+    [Route("lite/mirage/trans/{resourceId}")]
+    async public Task<ActionResult> Trans(string resourceId)
     {
         if (await IsRequestBlocked(rch: false))
             return badInitMsg;
-
-        if (!Regex.IsMatch(fileName, "^([a-z0-9\\-]+\\.[a-z0-9]+)$"))
-            return BadRequest();
-
-        string path = await WaitCacheFile(fileName);
+        if (!MirageResourceCache.TryGet(resourceId, out var resource))
+            return NotFound();
+        string path = await WaitCacheFile(resourceId);
         if (path == null)
             return NotFound();
-
         byte[] data = await ReadBytesRetry(path);
         if (data == null)
             return StatusCode(502);
-
-        string ext = System.IO.Path.GetExtension(fileName).ToLowerInvariant();
-        string type = ext switch
-        {
-            ".m3u8" or ".m3u" => "application/vnd.apple.mpegurl",
-            ".m4s" => "video/iso.segment",
-            ".mp4" => "video/mp4",
-            ".ts" => "video/MP2T",
-            _ => "application/octet-stream"
-        };
-
-        return File(data, type, enableRangeProcessing: true);
+        if (IsPlaylist(resource))
+            return Content(RewritePlaylist(Encoding.UTF8.GetString(data), resource.Url, false), "application/vnd.apple.mpegurl");
+        return File(data, ResourceContentType(resource), enableRangeProcessing: true);
     }
-    #endregion
-
+    
     #region TS remux
     bool UseTs(string ts)
     {
