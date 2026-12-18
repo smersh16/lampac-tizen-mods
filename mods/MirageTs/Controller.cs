@@ -536,6 +536,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return File(data, ResourceContentType(resource), enableRangeProcessing: true);
     }
     
+    #endregion
+
     #region TS remux
     bool UseTs(string ts)
     {
