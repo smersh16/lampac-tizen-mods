@@ -1107,6 +1107,15 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         segment = !sniffedPlaylist && detectedType != "video/mp4";
                         contentType = detectedType;
                     }
+                    else if (!segment && Path.GetExtension(path).Length == 0 &&
+                        contentType.StartsWith("video/mp4", StringComparison.OrdinalIgnoreCase) &&
+                        LooksLikeMediaPayload(body, out bool opaquePlaylist, out string opaqueType) &&
+                        opaqueType == "video/iso.segment")
+                    {
+                        // A fragment can be served as video/mp4 even when its opaque URL has no suffix.
+                        segment = true;
+                        contentType = opaqueType;
+                    }
 
                     var resource = MirageResourceCache.Register(response.Url, contentType);
                     if (resource == null)
