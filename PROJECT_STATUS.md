@@ -5,8 +5,8 @@
 ## Проект
 
 - Основной репозиторий: https://github.com/smersh16/lampac-tizen-mods
-- Рабочая ветка: `fix/miragets-resource-mapping`
-- Последний кодовый commit: `77c587085f542d545e278d605d78cdec2d340d80` (трассировка middleware; CI #162 success).
+- Рабочая ветка: `fix/miragets-diag-lifecycle` (от `fix/miragets-resource-mapping`).
+- Кодовые изменения опубликованы в ветке `fix/miragets-diag-lifecycle`; CI ожидается. База: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`.
 - Исследовательский репозиторий: https://github.com/smersh16/br
 - Исследовательская ветка: `main`
 - Подтверждённый HEAD исследовательского репозитория: `b22ceb53a8553feb71b0dc04079e6eaeeddc4452`
@@ -60,3 +60,11 @@
 2. При debug: true воспроизвести один выбор серии и сопоставить [pipeline] stage=first-module, stage=second-module, response и video-request. Логирование выводит только query key names, признаки состояния RequestInfo и итоговый статус/Content-Type; значения токенов не выводятся.
 3. Интерпретация: нет first-module — запрос не дошёл до первого module hook (возможен Staticache cache hit либо запрос не отправлен/перехвачен раньше); есть только first-module — остановка между первым и вторым hook (WAF/Authorization/Accsdb/ранний OverrideResponse); есть оба hook, но нет video-request — поздний OverrideResponse/RateLimiter/маршрутизация. HTTP 429 после первого, но до второго укажет на WAF, после второго — на более поздний RateLimiter.
 4. Не менять HLS/Playwright/cache logic до установления, что Video() реально вызывается.
+
+
+## Обновление — 2026-12-18: защита диагностических callbacks
+
+- Подтверждённая причина падения: отложенный Playwright callback обращался к HttpContext.TraceIdentifier после освобождения IFeatureCollection.
+- В отдельной ветке fix/miragets-diag-lifecycle подготовлено исправление: захват TraceIdentifier в начале HTTP action, передача строки в Playwright callbacks, no-throw Diag/DiagException, защита event callbacks и Response.OnCompleted.
+- Изменения не затрагивают HLS, ResourceCache, remux, качество или управление плеером.
+- Текущий статус: В ПРОЦЕССЕ; код и документация отправлены в отдельную ветку, ожидаются подтверждение CI и runtime-тест на Lampac.
