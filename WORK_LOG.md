@@ -1060,3 +1060,58 @@ Git:
 
 Следующий шаг:
 Продолжить анализ точного middleware pipeline и конфигурационных значений, не менять код воспроизведения и не запрашивать у пользователя уже известные сведения.
+
+
+## 2026-12-18 — Трассировка запроса через middleware Lampac
+
+Цель:
+Локализовать GET /lite/mirage/video между клиентским нажатием и входом в MirageController.Video без сбора секретных значений query.
+
+Выполнено:
+- Повторно проверен актуальный код рабочей ветки. Ветка уже содержала постороннее изменение bb68a7e для домена Kinogo; оно сохранено, не перезаписывалось.
+- Изучен Lampac Core/Startup.cs на commit b57c2df058fbcc5bc6b2284077a32b19f4ea2d2c: UseRouting → Staticache → первый UseModule → ранний OverrideResponse → static/proxy → WAF → Authorization → Accsdb → второй UseModule → поздний OverrideResponse → RateLimiter → endpoints.
+- Изучен AnonymousRequest: для endpoint он устанавливает IsAnonymousRequest только при наличии IAllowAnonymous. MirageTs MirageController и BaseController не имеют [AllowAnonymous].
+- WAF defaults: enable=true, bypassLocalIP=false, общий .* limit=50 requests/second. RequestInfo вычисляет IsLocalIp, но WAF пропускает локальный IP только при bypassLocalIP=true; сам rate limiter WAF локальный IP автоматически не исключает. Фактический пользовательский WAF config неизвестен.
+- MirageTs добавляет лимит 1000/сек только для /lite/mirage/trans/ и /lite/mirage/ts/; /lite/mirage/video остаётся под общим лимитом.
+- Staticache расположен до первого UseModule. При manually:true, always=false и отсутствии custom route он пропускает запрос дальше; при cache route/cache hit способен ответить до первого module hook. Пользовательская конфигурация Staticache неизвестна.
+- UseRateLimiter расположен после второго UseModule и позднего OverrideResponse.
+- В mods/MirageTs/ModInit.cs добавлена подписка EventListener.Middleware с безопасной трассировкой двух проходов: first-module, second-module, а также Response.OnCompleted с итоговыми status, content type и content length. Диагностика работает только при debug: true, только для /lite/mirage/video*; выводит имена query keys, endpoint display name и булевы признаки RequestInfo. Значения query, token, cookie и URL не логируются.
+- Обработчик подписывается в Loaded, снимается в Dispose, всегда возвращает true и не меняет решение о продолжении pipeline.
+
+Изменённые файлы:
+- mods/MirageTs/ModInit.cs
+- PROJECT_STATUS.md
+- WORK_LOG.md
+- mods/MirageTs/README.md
+
+Проверки:
+- Статически сверены сигнатура EventListener.Middleware, реализация Module.Invoke, RequestModel, порядок Startup middleware и условия WAF/Staticache.
+- Push кодового commit 77c587085f542d545e278d605d78cdec2d340d80 запустил GitHub Actions run #162 (50282555654). На момент записи: Check JSON success, Build every module in progress. Компиляция ещё не подтверждена.
+- Runtime не запускался; диагностические записи ожидают следующего запуска Lampac с debug: true.
+
+Фактические результаты:
+- WAF действительно находится до MVC, но его конкретное срабатывание пока не установлено.
+- Два диагностических прохода позволяют разделить ранний перехват до WAF, отказ на WAF/Authorization/Accsdb и отказ после второго hook на поздних middleware/RateLimiter.
+- Отсутствие first-module остаётся неоднозначным: запрос мог не прийти, быть обработан Staticache до hook либо завершиться в ещё более раннем middleware.
+
+Ограничения:
+- Пользовательский init.conf, WAF limit_map, Staticache routes/always, listen.LimitHttpRequests не доступны в репозитории.
+- Совпадение установленного на Tizen плагина с проверенным LampaC 1.9.2 исходником не подтверждено.
+- Runtime HTTP статус для нажатия серии ещё не получен.
+
+Принятые решения:
+- Не менять listen.host, reverse proxy, HLS, Playwright и ResourceCache.
+- Сначала получить подтверждение компиляции нового диагностического hook, затем один runtime проход с выбором серии.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — статический аудит middleware order, WAF и Staticache.
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО — добавлена трассировка middleware в ModInit.cs; CI #162 ещё выполняется.
+- НЕ ПОДТВЕРЖДЕНО — точная причина отсутствия video-request.
+
+Git:
+- Кодовый commit: 77c587085f542d545e278d605d78cdec2d340d80.
+- CI run #162: https://github.com/smersh16/lampac-tizen-mods/actions/runs/50282555654.
+- Push документации не выполнен на момент этой записи.
+
+Следующий шаг:
+Дождаться CI #162, затем проверить runtime логи первого и второго middleware hook и итогового HTTP ответа после одного выбора серии.
