@@ -70,8 +70,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     page = null;
                     curenthsl = default;
 
-                    foreach (var file in Directory.GetFiles("cache/mirage"))
-                        System.IO.File.Delete(file);
+                    MirageResourceCache.Clear();
                 }
                 catch { }
             }
@@ -912,12 +911,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (page != null)
                 await page.CloseAsync();
 
-            try
-            {
-                foreach (var file in Directory.GetFiles("cache/mirage"))
-                    System.IO.File.Delete(file);
-            }
-            catch { }
+            MirageResourceCache.Clear();
 
             page = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
             if (page == null) { Diag("player", "page creation failed"); return default; }
@@ -1018,67 +1012,67 @@ public class MirageController : BaseOnlineController<ModuleConf>
             });
 
             TaskCompletionSource<bool> tcsPageResponse = new();
+            string masterResourceId = null;
 
-            page.Response += async (s, e) =>
+            page.Response += async (sender, response) =>
             {
-                if (e.Request.Method == "GET")
+                if (response.Request.Method != "GET" || response.Status < 200 || response.Status >= 300)
+                    return;
+
+                try
                 {
-                    try
-                    {
-                        if ((e.Url.Contains(".ts") || e.Url.Contains(".m4s")) && !tcsPageResponse.Task.IsCompleted)
-                        {
-                            tcsPageResponse.SetResult(true);
+                    string contentType = response.Headers.TryGetValue("content-type", out var ct) ? ct : string.Empty;
+                    string path = new Uri(response.Url).AbsolutePath.ToLowerInvariant();
+                    bool playlist = path.EndsWith(".m3u8") ||
+                        contentType.Contains("mpegurl", StringComparison.OrdinalIgnoreCase);
+                    bool segment =
+                        path.EndsWith(".ts") || path.EndsWith(".m4s") ||
+                        contentType.Contains("video/mp2t", StringComparison.OrdinalIgnoreCase) ||
+                        contentType.Contains("video/iso.segment", StringComparison.OrdinalIgnoreCase);
+                    bool mediaLike = playlist || segment ||
+                        path.EndsWith(".mp4") || path.EndsWith(".mpd") ||
+                        contentType.Contains("dash+xml", StringComparison.OrdinalIgnoreCase) ||
+                        contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
+                        contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
 
-                            await page.EvaluateAsync(@"() => 
-                                    document.getElementById('player').contentWindow.postMessage(
-                                      JSON.stringify({
-                                        api: ""pause""
-                                      }),
-                                      ""*""
-                                    );
-                                ");
-                        }
+                    if (init.debug && (mediaLike || response.Url.Contains("datavex")))
+                        Diag("network", $"GET {SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
+
+                    if (!mediaLike)
+                        return;
+
+                    var resource = MirageResourceCache.Register(response.Url, contentType);
+                    if (resource == null)
+                        return;
+
+                    byte[] body = await response.BodyAsync().ConfigureAwait(false);
+                    MirageResourceCache.Save(resource, body);
+                    Diag("network-cache", $"saved; resource={resource.Id}; type={contentType}; bytes={body.Length}");
+
+                    if (playlist)
+                    {
+                        lock (locker)
+                            if (masterResourceId == null)
+                                masterResourceId = resource.Id;
                     }
-                    catch (Exception ex) { DiagException("player-pause", ex); }
 
-                    if (init.debug && (e.Url.Contains("datavex") || e.Url.Contains("kinogo-fun") || e.Url.Contains(".m3u8") || e.Url.Contains(".mpd") || e.Url.Contains(".ts") || e.Url.Contains(".mp4") || e.Url.Contains(".m4s")))
+                    if (segment && !tcsPageResponse.Task.IsCompleted)
                     {
-                        string ct = e.Headers.TryGetValue("content-type", out var responseType) ? responseType : string.Empty;
-                        Diag("network", $"{e.Request.Method} {SafeEndpoint(e.Url)}; status={e.Status}; resource={e.Request.ResourceType}; content_type={ct}");
-                    }
-
-                    if (e.Url.Contains(".m3u8") ||
-                        e.Url.Contains(".ts") ||
-                        e.Url.Contains(".mp4") ||
-                        e.Url.Contains(".m4s"))
-                    {
+                        tcsPageResponse.TrySetResult(true);
                         try
                         {
-                            var file = await e.BodyAsync();
-                            string cacheName = Path.GetFileName(new Uri(e.Url).AbsolutePath);
-                            System.IO.File.WriteAllBytes($"cache/mirage/{cacheName}", file);
-                            Diag("network-cache", $"saved; file={cacheName}; bytes={file.Length}");
+                            await page.EvaluateAsync(@"() =>
+                                document.getElementById('player').contentWindow.postMessage(
+                                  JSON.stringify({ api: ""pause"" }),
+                                  ""*""
+                                );").ConfigureAwait(false);
                         }
-                        catch { }
-
-                        //if (e.Url.Contains(".ts"))
-                        //{
-                        //    try
-                        //    {
-                        //        lock (locker)
-                        //        {
-                        //            string log = e.Url +
-                        //                "\n\n" +
-                        //                string.Join("\n", e.Request.Headers.Select(i => i.Key + ": " + i.Value)) +
-                        //                "\n\n" +
-                        //                string.Join("\n", e.Headers.Select(i => i.Key + ": " + i.Value));
-
-                        //            System.IO.File.AppendAllText("cache/miragelog.txt", log + "\n\n======================\n\n\n");
-                        //        }
-                        //    }
-                        //    catch { }
-                        //}
+                        catch (Exception ex) { DiagException("player-pause", ex); }
                     }
+                }
+                catch (Exception ex)
+                {
+                    DiagException("network-cache", ex);
                 }
             };
 
@@ -1087,7 +1081,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)))
             {
                 Diag("player", $"first media response captured; elapsed_ms={movieStarted.ElapsedMilliseconds}");
-                return $"{host}/lite/mirage/trans/master.m3u8";
+                if (string.IsNullOrEmpty(masterResourceId))
+                    return default;
+                return $"{host}/lite/mirage/trans/{masterResourceId}";
             }
             else
             {
