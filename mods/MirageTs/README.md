@@ -122,3 +122,8 @@ URI в HLS playlist, включая URI-атрибуты тегов, разре�
 - Нет `first-module`: запрос не дошёл до первого module hook; проверить отправку запроса и Staticache, который расположен раньше.
 - Есть `first-module`, но нет `second-module`: обработка остановлена между hooks (ранний OverrideResponse, WAF, Authorization или Accsdb). Итоговый status помогает различить причины.
 - Есть оба hook, но нет `video-request`: проверить поздний OverrideResponse, RateLimiter и endpoint routing.
+
+
+## Безопасность диагностических callbacks
+
+При входе в `Video()` и `DatavexProbe()` идентификатор HTTP-запроса захватывается до запуска Playwright. Асинхронные обработчики используют сохранённую строку, а `Diag()` и `DiagException()` не позволяют ошибке логирования выйти в вызывающий код. Обработчики событий Playwright дополнительно защищены от исключений при чтении свойств событий. Runtime-проверка исправления на Lampac ещё требуется.
