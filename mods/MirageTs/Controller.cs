@@ -784,18 +784,32 @@ public class MirageController : BaseOnlineController<ModuleConf>
         if (tsFmp4 && isFmp4Segment)
         {
             if (string.IsNullOrEmpty(tsInit) || !MirageResourceCache.TryGet(tsInit, out var initResource))
+            {
+                Diag("local-ts", $"result=404; reason=init_resource_missing; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
                 return NotFound();
+            }
             string initPath = await WaitCacheFile(initResource.Id);
             if (initPath == null)
+            {
+                Diag("local-ts", $"result=404; reason=init_segment_unavailable; resource={resourceId}; init_resource={initResource.Id}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
                 return NotFound();
+            }
             byte[] initData = await ReadBytesRetry(initPath);
             if (initData == null)
+            {
+                Diag("local-ts", $"result=502; reason=init_segment_read_failed; resource={resourceId}; init_resource={initResource.Id}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
                 return StatusCode(502);
+            }
             byte[] ts = await MirageRemux.Remux(init.ffmpeg, initData, data, HttpContext.RequestAborted);
             if (ts == null)
+            {
+                Diag("local-ts", $"result=502; reason=remux_failed; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
                 return StatusCode(502);
+            }
+            Diag("local-ts", $"result=200; kind=remuxed_ts; resource={resourceId}; input_bytes={data.Length}; output_bytes={ts.Length}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return File(ts, "video/MP2T", enableRangeProcessing: true);
         }
+        Diag("local-ts", $"result=200; kind=media; resource={resourceId}; content_type={ResourceContentType(resource)}; bytes={data.Length}; range_requested={Request.Headers.ContainsKey("Range")}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
         return File(data, ResourceContentType(resource), enableRangeProcessing: true);
     }
     #endregion
