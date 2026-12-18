@@ -639,7 +639,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             Diag("cache-fallback", $"start; resource={resource.Id}; trigger={reason}; forwarded_headers={string.Join(",", headers.Keys)}", traceId);
             var response = await currentPage.Context.APIRequest.GetAsync(
                 resource.Url,
-                new APIRequestContextGetOptions
+                new APIRequestContextOptions
                 {
                     Headers = headers,
                     Timeout = 20000
