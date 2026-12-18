@@ -1148,12 +1148,20 @@ Git:
 - WORK_LOG.md
 
 Проверки:
-- Статический анализ и CI будут зафиксированы после публикации изменений в отдельной ветке.
+- Статический анализ: проверены все обращения к TraceIdentifier в Controller.cs, сигнатура и вызов goMovie(), диагностические вызовы в Playwright callbacks, захват идентификатора в ModInit.cs. Остался ровно один прямой доступ к HttpContext.TraceIdentifier — внутри защищённого CaptureTraceId().
+- GitHub Actions run `50292914928` для HEAD `f38a0e32d4c3fd8ab3b54dd0a28770f5445cb2b8`: Check JSON success; Build every module in progress.
 - Runtime на Lampac и Android/Tizen ещё не выполнялся.
 
 Статус:
-- В ПРОЦЕССЕ — изменения подготовлены; CI и runtime не подтверждены.
+- В ПРОЦЕССЕ — изменения опубликованы; CI выполняется, runtime не подтверждён.
 
 Git:
 - Базовый commit: f973c0433e5d031f0ac0c7b8cf2161a4413c8138.
 - Рабочая ветка: fix/miragets-diag-lifecycle.
+
+
+Фиксация публикации:
+- HEAD ветки: f38a0e32d4c3fd8ab3b54dd0a28770f5445cb2b8.
+- GitHub Actions run #50292914928: https://github.com/smersh16/lampac-tizen-mods/actions/runs/50292914928.
+- Check JSON: success; Build every module: in progress на момент фиксации.
+- Изменения находятся только в fix/miragets-diag-lifecycle; основная ветка не изменялась. Pull request не создавался.
