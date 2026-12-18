@@ -508,3 +508,49 @@ Git verification after the 2026-12-18 documentation update:
 - `WORK_LOG.md`: commit `35e8dbd9bd93f534469354bb5cfaeb82dcef3efb`; blob `aa1d313ccce3e75a13aeb2f9a9cf4cbf3d27a601`.
 - All three files were fetched again after writing; the new audiochange/WebSocket section was present in each.
 - Branch HEAD after the three writes: `35e8dbd9bd93f534469354bb5cfaeb82dcef3efb`. This verification note is a subsequent WORK_LOG update; verify the final HEAD after writing it.
+
+
+## 2026-12-18 — Проверка входящих AllPlay WebSocket-сообщений
+
+Цель:
+Проверить, может ли входящий AllPlay WebSocket frame вызвать `translationType1` или POST `/bnsi/movies/{id}`.
+
+Выполнено:
+- Повторно проверен HEAD `smersh16/br/main`: `e51170441c50113be439605aee31547fd153905b`.
+- Получен исходник `source/app.9c1d61e2.js`, blob SHA `e2bb580ed73d29ae2254d2152f97d7626a7f8b29`.
+- Получен декодированный фрагмент WS-клиента `source/eP_decoded.js`, blob SHA `07b270f702488fde737d0f35b1f05a1d716b8a9b`.
+- Проверен `eP.onmessage`: JSON разбирается; обрабатывается `config_update` при наличии `edge_hash`; обновляются edge/playlist hash, TTL и внутренние счётчики; вызывается ожидающий callback `jX(jq)`.
+- Прослежен callback `jX`: он устанавливается внутри `eL` для разрешения ожидающего Promise после получения обновлённого edge hash. Вызова `translationType1` или `bJ` в этом маршруте нет.
+- Проверен UI click dispatcher селекторов: выбранная функция извлекается из handler map по типу селектора и вызывается с выбранным значением; в map есть `translationType1`.
+
+Изменённые файлы:
+- `mods/MirageTs/DATAVEX_SPIKE.md` — дополнен разбор входящего WS flow и UI dispatcher.
+- `PROJECT_STATUS.md` — отражён новый подтверждённый результат и оставшаяся неопределённость.
+- `WORK_LOG.md` — добавлена запись данного этапа.
+
+Проверки:
+- GitHub branch refs и исходные файлы перечитаны перед записью; SHA источников зафиксированы выше.
+- Сборка и тесты не запускались, так как код MirageTs не менялся.
+- После обновления документы и итоговый HEAD должны быть перечитаны для проверки.
+
+Фактические результаты:
+- Входящий WS `config_update` обновляет состояние конфигурации/edge hash и разрешает ожидающий Promise в `eL`.
+- В исследованном WS handler нет прямого перехода к `translationType1`, `bJ` или POST.
+- UI click dispatcher является отдельным путём к `translationType1`, но причина конкретного пользовательского POST не доказана.
+
+Обнаруженные проблемы и ограничения:
+- Не установлена причина запуска `translationType1` в момент пользовательской смены аудио.
+- Не исследована серверная обработка WS-сообщений.
+- Runtime correlation между действием, WS frames и POST отсутствует.
+
+Принятые решения:
+- Не объединять WS config/token refresh flow и перевод/file selection flow.
+- Не менять код MirageTs без отдельного согласования.
+- Не сохранять токены, session IDs и opaque значения.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — статический разбор входящего WS `config_update` и callback `eL → jX`.
+- В ПРОЦЕССЕ — причинная атрибуция конкретного POST.
+
+Следующий шаг:
+Если требуется закрыть причинную атрибуцию, нужен runtime Initiator/call stack конкретного POST и сопоставление его с UI click dispatcher/другими callers `bJ`; повторный разбор WS handler не требуется.
