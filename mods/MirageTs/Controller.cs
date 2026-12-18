@@ -642,7 +642,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 new APIRequestContextOptions
                 {
                     Headers = headers,
-                    Timeout = 20000
+                    Timeout = 10000
                 }).ConfigureAwait(false);
 
             try
