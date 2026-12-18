@@ -105,7 +105,7 @@ URI в HLS playlist, включая URI-атрибуты тегов, разре�
 - index-request, index, search-api, iframe — параметры безопасного уровня, блокировка, поиск, iframe и структура ответа.
 - season-list, episode-list, movie-list, content-tpl — выбранная ветка данных, сезон/перевод, количество найденных и добавленных серий, итоговый тип шаблона, наличие url и stream. Значения токенов не выводятся.
 - video-request, video — факт входа в action, параметры маршрута без секретов, блокировка и запуск Playwright.
-- network-request, network-failed, network-movie-response, route-movie — запросы браузера, ошибки транспорта и форма ответа POST /movies/ без тела и значений полей.
+- network-request, network-request-headers, network-response-headers, network-failed, network-movie-response, route-movie — запросы браузера, захват имён разрешённых заголовков без их значений, ошибки транспорта и форма ответа POST /movies/ без тела и значений полей.
 - route-iframe, network-iframe-response, player-navigation, player-page-error, player-console, player-websocket — загрузка страницы/iframe, ошибки JavaScript и WS.
 - network-response, network-candidate, network-cache, player-pause — статусы HLS/media ответов, классификация и сохранение ресурсов.
 - player — таймаут с агрегатными счётчиками запросов, ошибок, media responses и сохранённых ресурсов.
