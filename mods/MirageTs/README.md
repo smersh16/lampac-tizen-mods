@@ -146,3 +146,10 @@ URI в HLS playlist, включая URI-атрибуты тегов, разре�
 - Диагностические события: `cache-fallback start/success/failed/retry`; пишутся resource ID, причина запуска, HTTP status, content type, размер и длительность. Полный URL, query, cookies и токены не выводятся.
 
 Fallback использует APIRequestContext, связанный с BrowserContext, в котором создаётся браузерная страница. В исходниках используемой интеграции Playwright APIRequestContext берёт proxy из настроек BrowserContext либо глобальных настроек браузера; BrowserContext MirageTs создаётся с `proxy_data`. Cookie storage также общий. Это подтверждает конфигурационную связку, но доступность конкретного CDN через прокси и допустимость повторного GET всё равно должны быть подтверждены runtime-тестом; CI этого не доказывает.
+
+
+## Жизненный цикл player session
+
+При запуске нового фильма предыдущая cached player session немедленно инвалидируется: её HLS URL больше не может использоваться после очистки общего ResourceCache. Если первичный захват HLS для новой страницы завершается timeout или исключением, MirageTs закрывает и обнуляет ссылку на эту страницу, сбрасывает cached HLS и очищает частично собранные ресурсы и fallback state. Это предотвращает возврат старого HLS URL, resource ID которого уже удалён из кеша.
+
+Диагностика: `player-session invalidated` с причиной `replacement`, `initial_capture_timeout` или `initialization_exception`. Исправление требует runtime-проверки последовательности: успешная сессия A → неуспешная замена на B → повторный запрос A.
