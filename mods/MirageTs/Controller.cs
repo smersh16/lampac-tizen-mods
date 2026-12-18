@@ -231,8 +231,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (seasons.Count == 0)
                     {
                         Diag("season-list", "failed; reason=season_collection_empty");
-                        return OnError();
-                    }
+                                            }
                     Diag("season-list", $"source_count={seasons.Count}; source_keys={string.Join(",", seasons.Keys.Take(32))}");
                     if (seasons.First().Key.StartsWith("t"))
                     {
@@ -299,8 +298,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (selectedSeason == null)
                     {
                         Diag("episode-list", $"failed; reason=season_key_missing; season={s}");
-                        return OnError();
-                    }
+                                            }
     
                     if (selectedSeason is JArray)
                     {
@@ -502,7 +500,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         {
             DiagException("index-exception", ex);
             Diag("index", $"failed; stage={indexStage}; elapsed_ms={indexTimer.ElapsedMilliseconds}");
-            return OnError();
+            throw;
         }
     }
 
