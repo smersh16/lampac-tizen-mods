@@ -695,3 +695,43 @@ Media fallback использует отдельный WebSocket-клиент. �
 **Не установлено:** какой именно caller инициировал ранее замеченный POST в конкретной сессии. Для окончательной атрибуции требуется runtime Initiator/Call Stack именно этого запроса с временной привязкой к действиям; статический анализ не может восстановить фактическую последовательность событий.
 
 **Код MirageTs:** не изменялся. Сборка, тесты и playback не запускались. Секреты и временные session values не сохранялись.
+
+
+## 2026-12-18 — Сверка текущего MirageTs с AllPlay Player 2
+
+**Проверенные версии:**
+- Основной репозиторий: `smersh16/lampac-tizen-mods`, ветка `test/kinogo-fun-datavex`, исходный HEAD аудита `f5b3df44faab209a45a5b7a50d25da90d05154c4`.
+- `mods/MirageTs/Controller.cs`: blob `dd9f62d574c2de3dff743f12627cbc964d3d3308`.
+- Исследовательский репозиторий: `smersh16/br`, ветка `main`, HEAD `b22ceb53a8553feb71b0dc04079e6aeeddc4452`.
+- `mirage/app.56333d54.js`: blob `f865ec626c855eeaf238e1ca28ffad8ac129602e`, 802026 символов. Имя bundle совпадает с файлом из ранее предоставленного Call Stack.
+
+**Подтверждено в текущем AllPlay bundle:**
+- Присутствуют `hlsSource`, `pnr`, `getStreamToken`, `waitStreamToken`, обработка `config_update), события `audiochange`/`qualitychange), POST `/bnsi/movies/{id}` и функция отправки `/stat`.
+- `/stat` вызывается функцией `gm` как отдельная статистическая отправка; источник HLS-конфигурации и обновления stream token в этой функции не формируется.
+- Обновление edge/playlist token выполняется через WebSocket control flow внутри страницы плеера. При сохранении живой Playwright-страницы MirageTs может использовать этот механизм браузера; отдельная реализация WS в MirageTs пока не обоснована.
+- Существующий Playwright route в MirageTs уже переписывает ID в POST URL `/movies/{id}`, сохраняя POST body, и пропускает остальную сетевую работу плеера; `/stat` намеренно abort-ится.
+
+**Подтверждённые ограничения текущего MirageTs:**
+- В `goMovie` первый media response определяется только по наличию `.ts` или `.m4s` в URL.
+- В response handler сохраняются только GET URL, содержащие `.m3u8`, `.ts`, `.mp4` или `.m4s`; Content-Type не используется для классификации ресурсов.
+- Имя файла в кеше формируется через `Path.GetFileName(new Uri(e.Url).AbsolutePath)`. Полный host/path/query не участвует в ключе кеша.
+- Поэтому разные подписанные URL с одинаковым basename могут перезаписывать один файл. Это особенно важно для AllPlay: в сохранённом `source/sample_Response` URL вариантов HLS имеют длинный уникальный путь, но общий basename `master.m3u8`; в каждой из трёх дорожек есть шесть качеств и по три альтернативных URL на качество. Этот sample — отдельный артефакт; принадлежность его токенов конкретной живой сессии не предполагается.
+- `Trans`/`TsTrans` принимают только basename с расширением и не имеют отображения «полный upstream URL → локальный resource ID».
+- `RewritePlaylist` сводит URI к basename, обрабатывает `EXT-X-MAP) и переименование `.m4s` → `.ts`, но не сохраняет идентичность разных upstream URL.
+- В сохранённом фрагменте HLS наблюдались один child playlist `index-f1-v1-a1.m3u8`, init MP4 и нумерованные `.m4s` segments. Эти суффиксы текущий capture распознаёт. Для URL без расширения capture не сработает; тип конкретного ранее наблюдавшегося opaque URL без его Content-Type здесь не приписывается.
+
+**Практический вывод:**
+Основной подтверждённый структурный дефект — basename-based cache вместо URL-identity mapping. Он создаёт риск коллизий между разными подписанными ресурсами и не позволяет надёжно проксировать media endpoints без расширения. Простое добавление новых суффиксов проблему идентичности URL не решит.
+
+**Предлагаемое направление исправления (код не изменён):**
+1. Ввести in-memory mapping полного upstream URI (включая query) к непрозрачному локальному resource ID; секретные URI не писать в логи и документацию.
+2. Классифицировать media responses по Content-Type с fallback на расширение.
+3. Переписывать URI в HLS playlist в локальные resource IDs с разрешением relative URI относительно URL playlist; учитывать URI-атрибуты HLS tags, включая `EXT-X-MAP`.
+4. Сохранить текущий Playwright browser context как владельца upstream cookies, Origin/Referer и AllPlay WebSocket token refresh.
+5. Отдельно проверить lazy segment capture/seek, Range и end-to-end playback. Не считать поддержку этих сценариев подтверждённой до runtime-тестов.
+
+**Границы:**
+- В этом этапе исходный код MirageTs не менялся.
+- Сборка текущего HEAD проверена GitHub Actions run `50226206965` (#118): `success`.
+- End-to-end playback, seek, смена качества/аудио через MirageTs и обработка URL без расширения не проверялись.
+- Архитектурное изменение cache/resource mapping требует отдельного согласования до внесения кода.
