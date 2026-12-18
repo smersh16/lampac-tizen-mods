@@ -1227,3 +1227,9 @@ Git:
 - Исходник Playwright `BrowserContextAPIRequestContext._defaultOptions()` подтверждает: proxy берётся из настроек BrowserContext или глобальных настроек браузера. В Lampac BrowserContext создаётся с `Proxy = proxy_data`. Документация также подтверждает общее cookie storage для `BrowserContext.APIRequest`.
 - Следовательно, код использует cookies и proxy соответствующего BrowserContext; остаётся проверить не конфигурацию API, а фактическое принятие запроса CDN и ответ конкретного upstream.
 - CI run `50311100397` для commit `13ec84d046e965c4ece7386112efd94604dbb2d8` запущен; на момент записи этап Build every module выполняется.
+
+### Контроль памяти APIRequestContext
+
+- Commit `88123361beb82cdc159212d4a14f87f55ca38054` оборачивает обработку APIResponse в `try/finally` и вызывает `DisposeAsync()` после чтения/проверки/сохранения тела. Это важно для больших 12–15 МБ сегментов: Playwright удерживает тела APIResponse в контексте до освобождения response.
+- README дополнен этим ограничением.
+- CI для commit `88123361beb82cdc159212d4a14f87f55ca38054` ещё не получен; runtime не выполнялся.
