@@ -1584,7 +1584,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                                     XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
                                         const url = requestUrls.get(this) || "";
-                                        if (/^https?:\\/\\/[^/]+\\.userplay\\.live\\/.*\\.m4s(?:[?#]|$)/i.test(url) &&
+                                        if (/^https?:\/\/[^/]+\.userplay\.live\/.*\.m4s(?:[?#]|$)/i.test(url) &&
                                             /^(?:accepts-controls|authorizations)$/i.test(String(name))) {
                                             return;
                                         }
