@@ -6,7 +6,7 @@
 
 - Основной репозиторий: https://github.com/smersh16/lampac-tizen-mods
 - Рабочая ветка: `fix/miragets-resource-mapping`
-- Текущий HEAD: `5e751cc4c1b25c9db0c310d684566a5baed0bfcb`
+- Последний проверенный кодовый commit: `bfa4afcc91da0eb8a0b6d3c7099225262bf3473c` (последующие коммиты ветки содержат обновления документации).
 - Исследовательский репозиторий: https://github.com/smersh16/br
 - Исследовательская ветка: `main`
 - Подтверждённый HEAD исследовательского репозитория: `b22ceb53a8553feb71b0dc04079e6eaeeddc4452`
@@ -16,7 +16,7 @@
 - Исправлено подключение `ResourceCache.cs` в `manifest.json`; пользователь подтвердил исчезновение ошибки компиляции.
 - Сквозная диагностическая трассировка добавлена в `mods/MirageTs/Controller.cs`; документация диагностики находится в `mods/MirageTs/README.md`.
 - Commit `bfa4afcc91da0eb8a0b6d3c7099225262bf3473c` содержит финальную на данный момент версию диагностики и сохранение исходной семантики обработки ошибок в `Index`.
-- GitHub Actions #150 для кодового commit `bfa4afc` завершился `success`. Дополнительный push-run #152 для документационного HEAD `5e751cc` также проверен: `completed / success`.
+- GitHub Actions #150 для кодового commit `bfa4afc` завершился `success`. Push-run #152 для документационного commit `5e751cc` проверен: `completed / success`. Для более поздних документационных коммитов c193633 и daa2f93 отдельный CI run в ответе GitHub API не найден.
 - В workflow модуль собирается вместе с checkout `lampac-nextgen/lampac`; успешная сборка подтверждает компиляционную совместимость с выбранной workflow версией Lampac, но не runtime playback.
 - Пользователь подтвердил, что после получения списка серий нажимал на конкретную серию и запускал воспроизведение. В присланном блоке логов при этом отсутствуют `video-request` и `video`.
 - Проверен контракт Lampac `EpisodeTpl` и клиентский обработчик Lampac Online plugin (исходник `lampame/LampaC`, commit `34aaa374323abfdd0e30bc6e4fad6df9a1ce799c`, версия плагина 1.9.2): выбранный элемент с `method=call` запрашивает `file.url` через `network.native(account(file.url))`; для MirageTs это `/lite/mirage/video`. `streamlink` используется для остальных элементов playlist в зависимости от выбранного player mode; он не заменяет запрос `url` для первично выбранной серии в обычном сценарии.
