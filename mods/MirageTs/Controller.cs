@@ -1079,6 +1079,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         bool timingOriginKnown = isVod || !mediaSequenceMatch.Success ||
             (long.TryParse(mediaSequenceMatch.Groups[1].Value, out long mediaSequence) && mediaSequence == 0);
         bool canMapSeekTiming = timingOriginKnown && !hasByteRanges;
+        bool timingValid = canMapSeekTiming;
         double elapsedSeconds = 0;
         double? pendingDuration = null;
 
@@ -1093,13 +1094,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 if (comma >= 0)
                     durationText = durationText.Substring(0, comma);
 
-                pendingDuration = double.TryParse(
+                bool validDuration = double.TryParse(
                     durationText,
                     System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture,
-                    out double duration) && duration > 0
-                        ? duration
-                        : (double?)null;
+                    out double duration) && duration > 0;
+                pendingDuration = validDuration ? duration : (double?)null;
+                if (!validDuration)
+                    timingValid = false;
             }
             if (canRemux && line.StartsWith("#EXT-X-MAP"))
             {
@@ -1127,7 +1129,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 if (pendingDuration.HasValue)
                 {
                     var resourceMatch = Regex.Match(local, @"/lite/mirage/(?:ts|trans)/([^/?#]+)$");
-                    if (resourceMatch.Success && canMapSeekTiming)
+                    if (resourceMatch.Success && timingValid)
                     {
                         double prerollSeconds = Math.Min(4.0, pendingDuration.Value);
                         int seek = Math.Max(0, (int)Math.Floor(elapsedSeconds - prerollSeconds));
@@ -1139,6 +1141,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     elapsedSeconds += pendingDuration.Value;
                     pendingDuration = null;
                 }
+                else
+                    timingValid = false;
 
                 if (canRemux)
                 {
