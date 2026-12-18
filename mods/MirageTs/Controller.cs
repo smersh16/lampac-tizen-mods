@@ -1624,7 +1624,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     var resource = mediaLike ? MirageResourceCache.Register(response.Url, contentType) : null;
                     if (resource != null)
-                        RememberResourceRequestHeaders(resource.Id, resource.Url, response.Request.Headers);
+                    {
+                        int headerCount = RememberResourceRequestHeaders(resource.Id, resource.Url, response.Request.Headers);
+                        PlayerDiag("network-response-headers",
+                            $"resource={resource.Id}; captured={headerCount > 0}; header_count={headerCount}; header_names={string.Join(",", response.Request.Headers.Keys.Where(k => new[] { "accept", "accept-language", "origin", "referer", "user-agent" }.Contains(k, StringComparer.OrdinalIgnoreCase)))}");
+                    }
 
                     if (init.debug)
                         PlayerDiag("network", $"GET {SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
