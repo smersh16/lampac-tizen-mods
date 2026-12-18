@@ -1080,7 +1080,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
                     bool opaqueCandidate = Path.GetExtension(path).Length == 0 &&
                         (string.IsNullOrEmpty(contentType) ||
-                         contentType.Contains("octet-stream", StringComparison.OrdinalIgnoreCase)) &&
+                         contentType.Contains("octet-stream", StringComparison.OrdinalIgnoreCase) ||
+                         contentType.StartsWith("text/plain", StringComparison.OrdinalIgnoreCase)) &&
                         (response.Request.ResourceType == "xhr" ||
                          response.Request.ResourceType == "fetch" ||
                          response.Request.ResourceType == "media");
