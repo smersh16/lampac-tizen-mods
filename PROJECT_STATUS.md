@@ -356,3 +356,25 @@
 
 Следующий шаг:
 Проверить CI нового HEAD; затем выполнить runtime-проверку с media playlist, содержащим EXTINF, включая cache miss сегмента и логирование рассчитанного seek.
+
+
+## Актуальное состояние — 2026-12-18: CORS preflight для media-сегментов
+
+- Причина OPTIONS перед каждым `.m4s` установлена: app bundle добавляет нестандартные `Accepts-Controls` и `Authorizations` в XHR через HLS `xhrSetup`; HLS transport `602.3b7abfed.js` лишь применяет эти заголовки.
+- В `Controller.cs` добавлен ранний XHR hook в HTML bootstrap iframe. Для URL `*.userplay.live/*.m4s` он пропускает только эти два вызова `setRequestHeader`.
+- Origin/Referer сохраняются. Заголовки для playlist, init `.mp4`, DRM и других доменов не фильтруются.
+- Основание для узкого исключения: ранее выполненные A/B-тесты проверенных `.m4s` на исследованном CDN показали успешный ответ с Origin+Referer без Accepts-Controls/Authorizations.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: hook опубликован в рабочей ветке.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: статически проверено условие фильтрации; Node-проверка подтвердила совпадение только с целевым доменом/расширением.
+- НЕ ПРОВЕРЕНО: CI после новых commits и фактический runtime на Lampac/Tizen.
+- НЕ УТВЕРЖДАТЬ до runtime: что OPTIONS действительно исчез и GET продолжает возвращать 200.
+
+Git:
+- Ветка: `fix/miragets-diag-lifecycle`.
+- Кодовые commits: `5dc534732e3e8b68c0cf0d5aaa3b54de615cd06f`, `6259468d9ef0ac988a1879216755a695bd8a0cb4`.
+- Документационный commit: `e9fe170625bb437a19ff35c26b1889584ab9aced`.
+
+Следующий шаг:
+Проверить CI актуального HEAD, затем проверить в Network для `.m4s`: один GET=200 без OPTIONS; Origin/Referer остались, Accepts-Controls/Authorizations отсутствуют.
