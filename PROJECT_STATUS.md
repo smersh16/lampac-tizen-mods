@@ -236,3 +236,30 @@
 - НЕ ВЫПОЛНЕНО — исправление resource mapping, runtime Range/seek и end-to-end playback через MirageTs.
 
 **Следующий шаг:** согласовать и реализовать in-memory URL-to-resource mapping и переписывание HLS URI, не меняя существующий API lookup/Playwright token-refresh flow. Не переносить WS и `/stat` в MirageTs без отдельного доказательства необходимости.
+
+
+## 2026-12-18 — Реализация MirageTs resource mapping в отдельной ветке
+
+**Ветка:** fix/miragets-resource-mapping, ответвлена от test/kinogo-fun-datavex на d2bb1ae03030f3417e43923f6ea740c202dccf0d. Основная ветка не менялась.
+
+**ВЫПОЛНЕНО:**
+- Добавлен mods/MirageTs/ResourceCache.cs: URL identity map и SHA-256 локальные ID; upstream URI с query остаются только в памяти.
+- В Controller.cs захват media responses переведён на Content-Type + extension fallback; добавлен sniffing HLS/TS/ISO-BMFF для opaque URL.
+- Переписаны Trans, TsTrans, master/media playlist rewrite: URI-строки и URI-атрибуты переводятся в локальные ID.
+- Убрана зависимость от общего basename вроде master.m3u8; одинаковые имена на разных CDN/path/query получают разные ID.
+- Существующий Playwright / AllPlay browser context и token-refresh flow оставлены без изменений.
+
+**Проверка сборки:**
+- GitHub Actions #132 на commit 806b0edd679a3669f552f46bd2b59cf3243cbd20: success.
+- В commits после #132 добавлены уточнения opaque fMP4 sniffing и порядка фиксации root manifest; итоговый CI для актуального HEAD ещё ожидает завершения.
+- Промежуточные CI ошибки (региональная директива и helper HeightOf) исправлены и последующий #132 прошёл.
+
+**ОГРАНИЧЕНИЯ / НЕ ПРОВЕРЕНО:**
+- Нет runtime playback теста на Tizen.
+- Seek/lazy capture и смена качества/аудио не проверены.
+- HTTP 206 / Content-Range / HLS BYTERANGE не подтверждены; частичные upstream ответы пока не агрегируются в полный resource.
+- Sniffing opaque URL требует подтверждения на реальном ответе пользовательской сессии.
+
+**Текущий статус:** В ПРОЦЕССЕ — кодовая реализация внесена и базовая сборка подтверждена; итоговая CI и runtime validation ещё не завершены.
+
+**Следующий шаг:** проверить итоговый CI актуального HEAD, затем провести runtime playback/seek/audio/quality test на Tizen. Не переносить ветку в основную до прохождения этих проверок.
