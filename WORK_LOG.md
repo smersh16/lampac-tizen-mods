@@ -644,3 +644,51 @@ Git verification after the 2026-12-18 documentation update:
 
 **Git до записи:** ветка `test/kinogo-fun-datavex`, HEAD `f5b3df44faab209a45a5b7a50d25da90d05154c4`. Сборка исходного HEAD: GitHub Actions run `50226206965`, success.
 **Следующий шаг:** после согласования заменить basename-based cache на in-memory URL identity mapping и переписывать HLS URI в локальные IDs; затем проверить build, Range/seek и playback на Tizen.
+
+
+## 2026-12-18 — Реализация URL identity mapping MirageTs в отдельной ветке
+
+**Цель:** заменить basename-based cache на отображение полного upstream URI к локальному непрозрачному resource ID, сохранив текущую интеграцию AllPlay/Playwright.
+
+**Git до изменений:** test/kinogo-fun-datavex HEAD d2bb1ae03030f3417e43923f6ea740c202dccf0d.
+**Новая ветка:** fix/miragets-resource-mapping.
+
+**Выполнено:**
+- Добавлен mods/MirageTs/ResourceCache.cs: SHA-256 ID из абсолютного URI; query учитывается в identity, fragment исключается; upstream URI не попадает в локальный endpoint.
+- В Controller.cs заменено сохранение по basename на resource map и cache-файлы по ID.
+- Захват HLS/media ответов использует MIME и расширение URL; для opaque URL добавлено распознавание HLS/TS/ISO-BMFF по содержимому, включая fMP4 fragments с MIME video/mp4.
+- Убрана фиксированная ссылка на master.m3u8; root manifest выдаётся по вычисленному resource ID.
+- Trans/TsTrans работают по resource ID.
+- Переписываются URI-строки и URI-атрибуты HLS с разрешением relative URI относительно исходного playlist URL.
+- Сохранён TS remux для поддерживаемого fMP4; неподдерживаемые encrypted/byterange playlist направляются на byte-preserving endpoint.
+- Не менялись lookup/API, POST /movies/{id}, Playwright browser context и WebSocket token refresh.
+
+**Изменённые файлы:**
+- mods/MirageTs/Controller.cs
+- mods/MirageTs/ResourceCache.cs
+- mods/MirageTs/DATAVEX_SPIKE.md
+- PROJECT_STATUS.md
+- WORK_LOG.md
+- mods/MirageTs/README.md
+
+**Проверки:**
+- GitHub Actions #132, SHA 806b0edd679a3669f552f46bd2b59cf3243cbd20: success.
+- После #132 внесены уточнения opaque fragmented MP4 sniffing и регистрации root manifest; CI на итоговый HEAD на момент записи ещё выполняется.
+- Промежуточные compile errors из-за #endregion и отсутствующего HeightOf зафиксированы, исправлены; #132 подтвердил успешную сборку с этими исправлениями.
+- #region/#endregion в актуальном Controller.cs сбалансированы.
+
+**Фактические результаты:** базовая версия URL mapper компилируется. Это подтверждает сборку, но не работоспособность потока в браузере или на телевизоре.
+
+**Обнаруженные ограничения:**
+- Range/Content-Range и HLS BYTERANGE не реализованы как полноценное объединение частичных upstream ответов.
+- Нет end-to-end playback/seek/audio/quality runtime теста.
+- Opaque response sniffing ещё не сопоставлен с реальным MIME/body в пользовательской сессии.
+
+**Принятые решения:**
+- Не переносить WebSocket token refresh в MirageTs.
+- Не логировать upstream URL/query и не сохранять сессионные значения.
+- Не мержить ветку в основную до успешного CI актуального HEAD и runtime тестов.
+
+**Статус:** В ПРОЦЕССЕ — код внесён в отдельную ветку; базовая CI сборка #132 успешна; итоговый CI и runtime проверки ожидаются.
+
+**Следующий шаг:** дождаться итогового CI, затем проверить на Tizen master/child playlist, segment capture, seek, смену audio/quality; отдельно определить необходимость полноценной поддержки byte ranges.
