@@ -218,3 +218,38 @@
 1. Проверить CI commit `6dc5a9c683f31729aac784b9b321f86de2485210`.
 2. Выполнить runtime-сценарий A → неудачный запуск B → повтор A и убедиться, что старый HLS больше не переиспользуется после очистки ResourceCache.
 3. После этого отдельно исследовать CDN 403 и чтение response body; не менять уже подтверждённую матрицу Origin/Referer без новых доказательств.
+
+
+## Актуализация — 2026-12-18: анализ HLS seek и временной карты ресурсов
+
+Подтверждённое состояние:
+- Кодовый HEAD рабочей ветки: `740f8a32736284412dd0c505e1f54d2e026eb128`; GitHub Actions push run #217 (`50344331921`) — `completed / success`.
+- Исследовательский `smersh16/br:main` обновлён до `a6c6eae639de1cc6c0cf2f1ce9be4e03255290bf`.
+- Точный bundle из Initiator `602.3b7abfed.js` в `smersh16/br` отсутствует. Там сохранён другой bundle `source/602.4e0f2f58.js`; его поведение нельзя без проверки приравнивать к runtime-версии.
+- В более новом HLS bundle виден media `seeking` callback `onMediaSeeking`; HLS выбирает фрагменты на основе текущей позиции media и playlist details, а не по имени `seg-N`. Это подтверждает общий механизм, но не заменяет анализ точной runtime-версии.
+- `MirageResourceCache.Resource` хранит upstream URL, ContentType и Extension; временной информации HLS в объекте нет. Resource ID — SHA-256 от полного нормализованного URI (fragment удаляется, query остаётся).
+- `RewritePlaylist()` переписывает URI построчно и сохраняет директивы `EXTINF` / `MEDIA-SEQUENCE` без разбора и построения временной карты.
+- `WaitCacheFile()` извлекает номер из `seg-N` и рассчитывает seek как `indexSeg * 6 - 10`; при №22 это 122 секунды. Фактическая длительность сегментов и media sequence в расчёте не участвуют.
+
+Последний runtime-результат:
+- В `lampac_logs-3.txt` сегменты 17–21 успешно восстановлены fallback-запросом (CDN 200, local-trans 200).
+- Сегмент 22: fallback с Origin + Referer вернул CDN 403; seek 122 был отправлен трижды; после seek появились другие resource IDs, целевой resource ID не появился, local-trans завершился 404.
+- Следовательно, cache miss сегмента 22 подтверждён. Неверный seek как причина 403 не доказан: HTTP 403 произошёл до seek. Нельзя смешивать отказ CDN и последующую неудачу поиска целевого ресурса.
+
+Важное ограничение данных:
+- Playlist с `EXTINF:4.000`, ранее присланный пользователем, содержит сегменты 1–16. Его принадлежность runtime-сессии из `lampac_logs-3.txt` не установлена. Нельзя считать, что сегмент 22 этой сессии обязательно имеет длительность 4 секунды.
+- Initiator stack показывает цепочку AllPlay `seeking` → HLS `tick/doTickIdle/loadFragment` → XHR, но не раскрывает фактический currentTime, выбранный HLS fragment SN и URI этого фрагмента.
+
+Статусы:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: статический анализ `Controller.cs`, `ResourceCache.cs`, HLS/AllPlay файлов из `smersh16/br` и runtime-лога `lampac_logs-3.txt`.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: CI для кодового HEAD `740f8a3` — success.
+- НЕ ПОДТВЕРЖДЕНО: точная причина CDN 403 сегмента 22; корректность seek 122; соответствие playlist 4s данной runtime-сессии.
+- ЗАПЛАНИРОВАНО: получить точный bundle `602.3b7abfed.js` и playlist с сегментами 17–22 из той же runtime-сессии; затем построить диагностическое сопоставление URI/resource ID ↔ media sequence ↔ EXTINF ↔ временной интервал без изменения отдаваемого playlist.
+
+Следующий шаг:
+1. Сохранить из браузерного Network/Cache точный файл `602.3b7abfed.js` и добавить в `smersh16/br` (или передать файл для анализа).
+2. Получить исходный media playlist именно из той сессии, где запрашивался resource ID `d084...`, включая строки сегментов 17–22 и все относящиеся к ним EXTINF/MEDIA-SEQUENCE/DISCONTINUITY.
+3. Сопоставить seek 122 с фактическим временным интервалом сегмента и с тем URI, который HLS запросил после seeking.
+4. Только после подтверждения временной карты решать, нужна ли диагностическая карта в MirageTs и как учитывать discontinuity, EXT-X-START, byte ranges и renditions.
+
+Код не менялся. HLS rewrite, ResourceCache identity и формула seek оставлены без изменений.
