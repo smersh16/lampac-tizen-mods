@@ -1391,3 +1391,58 @@ Git:
 
 Следующий шаг:
 Проверить CI на итоговом HEAD. После успешной сборки выполнить runtime-тест на том же сценарии: fallback для отсутствующего .m4s, появление sibling request headers, повтор fallback с Origin + Referer, сохранение целевого resource ID, cache-wait=available, local-trans=200.
+
+
+## [2026-12-18] — Инвалидация устаревшей player session при неудачной замене
+
+Цель:
+Устранить повторное использование HLS URL старой player session после того, как запуск другого фильма очистил общий ResourceCache, но не смог получить новый HLS.
+
+Основание:
+- В `lampac_logs-2.txt` player session для id_file=890571 успешно захватила HLS и сегменты.
+- Затем запросы для id_file=890537 трижды запускали новый Playwright player и завершались timeout без master playlist; каждый раз было `master_present=False`, `captured_resources=0`.
+- При старте новой player session `goMovie()` очищал `MirageResourceCache`, но прежний `curenthsl` не инвалидировался до успешного возврата нового HLS.
+- Следующий запрос для id_file=890571 проходил по ветке `reusing cached player session`, хотя его resource ID уже отсутствовал в очищенном ResourceCache; лог зафиксировал `local-trans result=404 reason=unknown_resource_id`.
+
+Выполнено:
+- При начале замены player session прежний `curenthsl` и `curentUhd` сразу сбрасываются до очистки/создания новой сессии.
+- При timeout первичного захвата HLS страница закрывается, ссылка `page` обнуляется при совпадении с закрываемой страницей, кэш ресурсов и fallback state очищаются.
+- При исключении инициализации применяется такое же освобождение страницы и очистка состояния.
+- Добавлена диагностика `player-session invalidated` с причиной сброса.
+- HLS rewrite, ResourceCache identity/hash, seek, remux и обработка сегментов не менялись.
+
+Изменённые файлы:
+- `mods/MirageTs/Controller.cs` (кодовый commit ниже).
+- Документация актуализирована отдельными commits.
+
+Проверки:
+- Проверен runtime-лог `smersh16/br:main/mirage/lampac_logs-2.txt` целиком (927 строк).
+- Проверен diff кодового commit.
+- GitHub Actions для нового кодового commit ожидает проверки; локальная сборка не запускалась.
+- Runtime-проверка исправления ещё не выполнялась.
+
+Фактические результаты исходного runtime-теста:
+- Начальные playlist/init/segments захвачены и отданы локально с HTTP 200.
+- Fallback для segment_index 17–21 с `header_source=session` и `forwarded_headers=origin,referer` получил CDN HTTP 200; локальные ответы — 200.
+- Для segment_index 22 тот же набор заголовков получил HTTP 403; три seek-попытки не привели к появлению целевого resource ID, локальный endpoint завершился 404.
+- Для отдельного media response зафиксированы `No data found for resource with given identifier` / `Response body is not available for a response that was navigated away from`; fallback GET превысил 10 секунд, при этом браузерный response позднее пришёл с HTTP 200 и был сохранён. Это отдельный lifecycle/timing симптом, не доказательство универсальной ошибки заголовков.
+- Для id_file=890537 последующие запуски не получили master playlist: несколько upstream playlist/media запросов вернули 403. Причина этих 403 пока не установлена.
+
+Обнаруженные проблемы и ограничения:
+- Подтверждена рассинхронизация cached HLS и ResourceCache при неудачной замене player session; исправление направлено на этот сценарий.
+- CDN 403 для segment_index 22 и последующих host/playlist запросов остаётся отдельной задачей; нельзя приписывать его отсутствию Origin/Referer, поскольку они были переданы.
+- В текущем изменении не вводилась сериализация конкурентных запросов на создание разных player session; concurrency остаётся отдельным предметом аудита, если runtime покажет пересечение таких запросов.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО — код опубликован; CI и runtime-проверка нового изменения ожидаются.
+
+Git:
+- Ветка: `fix/miragets-diag-lifecycle`.
+- Кодовый commit: `6dc5a9c683f31729aac784b9b321f86de2485210`.
+- Push подтверждён ответом GitHub Contents API.
+- Основная ветка не изменялась; PR не создавался.
+
+Следующий шаг:
+1. Проверить GitHub Actions для commit `6dc5a9c683f31729aac784b9b321f86de2485210`.
+2. После успешной сборки повторить сценарий: запустить фильм A, затем фильм B с ошибкой получения HLS, затем снова фильм A. Последний запрос не должен возвращать старый HLS из уже очищенного ResourceCache; ожидается новая player session либо явная ошибка, но не `reusing cached player session` с `unknown_resource_id`.
+3. Отдельно продолжить анализ CDN 403 и response-body lifecycle, не смешивая их с исправлением stale session.
