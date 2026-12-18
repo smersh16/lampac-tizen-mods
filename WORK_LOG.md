@@ -1220,3 +1220,10 @@ Git:
 
 Следующий шаг:
 Получить CI для актуального HEAD, исправить возможные ошибки сборки, затем выполнить runtime-тест сегмента, который ранее давал cache miss, включая крупный 2160p ресурс и проверку fallback при 403/206.
+
+### Уточнение после дополнительной сверки Playwright
+
+- Дополнительный commit `13ec84d046e965c4ece7386112efd94604dbb2d8` исправляет классификацию opaque video/mp4 response: после успешного fallback тип тела определяется по сигнатуре, чтобы fMP4 media fragment корректно распознавался как сегмент и сохранялся исходный pause flow.
+- Исходник Playwright `BrowserContextAPIRequestContext._defaultOptions()` подтверждает: proxy берётся из настроек BrowserContext или глобальных настроек браузера. В Lampac BrowserContext создаётся с `Proxy = proxy_data`. Документация также подтверждает общее cookie storage для `BrowserContext.APIRequest`.
+- Следовательно, код использует cookies и proxy соответствующего BrowserContext; остаётся проверить не конфигурацию API, а фактическое принятие запроса CDN и ответ конкретного upstream.
+- CI run `50311100397` для commit `13ec84d046e965c4ece7386112efd94604dbb2d8` запущен; на момент записи этап Build every module выполняется.
