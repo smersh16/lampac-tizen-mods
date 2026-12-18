@@ -755,3 +755,61 @@ Git verification after the 2026-12-18 documentation update:
 - `SafeEndpoint` изменён: в диагностике теперь остаются только scheme, host и расширение ресурса; весь path заменяется на `[path-redacted]`. При ошибке разбора выводится фиксированное `[endpoint-redacted]`.
 - Дополнительный commit: `2b6946af1d4655f22ec48cb79d0ee916f7854dae`.
 - Проверка CI для финального commit после этого дополнения обязательна; предыдущий run относится к более раннему состоянию Controller.cs.
+
+
+## 2026-12-18 — Сквозная диагностика запуска воспроизведения MirageTs
+
+Цель:
+Определить в одном воспроизведении, почему Lampa не вызывает /lite/mirage/video: неверная ветка Index, пустой/неверный EpisodeTpl, неверный ответ ContentTpl, отсутствие клиентского вызова, либо дальнейший отказ Playwright/AllPlay/HLS.
+
+Проверка перед изменением:
+- Репозиторий smersh16/lampac-tizen-mods, ветка fix/miragets-resource-mapping.
+- HEAD до изменения: b9891c1079caccded020c452244e8eb69c0e6826.
+- Перечитаны Controller.cs, ResourceCache.cs, ModuleConf.cs, ModInit.cs, README.md, PROJECT_STATUS.md, WORK_LOG.md.
+- Проверен smersh16/br/main, HEAD b22ceb53a8553feb71b0dc04079e6aeeddc4452.
+- Изучены Lampac EpisodeTpl и ContentTpl: DTO содержит method/url/stream; ContentTpl выдаёт JSON или HTML и возвращает ошибку для пустого шаблона.
+
+Изменения:
+- Добавлены безопасные входные параметры Index, имена query-параметров, serial/season/translation и решение WAF.
+- Добавлены причины пустого search/iframe, время выполнения search/iframe и структура frame.all.
+- Добавлены выбранная ветка разбора, season key/type, количество голосов, выбранный перевод, обработанные/совпавшие/добавленные записи и сведения о первом DTO.
+- Все шаблоны Index проходят через ContentTplDiagnostic: тип/пустота шаблона, режим запроса, ActionResult, HTTP status и Content-Type.
+- Добавлен ранний лог Video до WAF.
+- Playwright теперь фиксирует релевантные request/request-failed, ошибки JS/console, main-frame navigation и открытие WS.
+- POST /movies/: логируются endpoint mapping, status, content type и только структура JSON; тело запроса/ответа не выводится.
+- Добавлена диагностика iframe response, media candidate rejection, resource registration failure, captured resources и агрегатных счётчиков при timeout.
+- Добавлена фиксация результата фонового GotoAsync; механизм получения потока, pause, seek и timeout не меняются.
+- Ошибки и сообщения консоли очищаются от URL и известных секретных полей; длинные opaque values редактируются.
+
+Изменённые файлы:
+- mods/MirageTs/Controller.cs
+- mods/MirageTs/README.md
+- PROJECT_STATUS.md
+- WORK_LOG.md
+
+Проверки:
+- Все точки текстовых изменений проверены на уникальность в исходном Controller.cs.
+- Статические проверки структуры изменений выполнены.
+- Компиляция и GitHub Actions ожидаются после коммита.
+- Runtime playback на Tizen не запускался.
+
+Фактические результаты:
+- Пользователь подтвердил отсутствие серверных запросов к /lite/mirage/video и /lite/mirage/video.m3u8.
+- До изменения логов причина не установлена; новая трассировка должна показать, вернул ли сервер непустой EpisodeTpl с method=call и корректными url/stream.
+
+Ограничения:
+- Сервер не может наблюдать внутренний callback Lampa после получения ответа. Если сервер зафиксирует корректный DTO и Content-Type, но Video не появится, следующий артефакт — фактический ответ /lite/mirage?s=... на стороне клиента (JSON/HTML) и состояние выбранного элемента.
+- Playwright events появляются только после входа в Video action.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО — диагностические изменения подготовлены; CI ожидается.
+- В ПРОЦЕССЕ — проверка CI.
+- НЕ ВЫПОЛНЕНО — подтверждение воспроизведения на Tizen.
+
+Git:
+- Ветка fix/miragets-resource-mapping.
+- Родительский HEAD b9891c1079caccded020c452244e8eb69c0e6826.
+- Основная ветка не изменяется.
+
+Следующий шаг:
+Проверить CI, затем один раз воспроизвести проблему и передать полный блок [Mirage] от index-request до ошибки.

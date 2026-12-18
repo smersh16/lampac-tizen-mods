@@ -96,3 +96,19 @@ URI в HLS playlist, включая URI-атрибуты тегов, разре�
 - `cache-seek` — решение отправить/пропустить seek и результат отправки.
 
 Логи предназначены для временной диагностики. В них не должны выводиться upstream query string, подписанные URL, cookie или токены. После воспроизведения ошибки сохраните относящиеся к одному запуску строки `[Mirage]`; секретные параметры и полные URL не присылайте.
+
+
+## Расширенная диагностика цепочки воспроизведения
+
+При debug: true журнал фиксирует последовательность от входящего запроса Lampa до локальных HLS endpoints:
+
+- index-request, index, search-api, iframe — параметры безопасного уровня, блокировка, поиск, iframe и структура ответа.
+- season-list, episode-list, movie-list, content-tpl — выбранная ветка данных, сезон/перевод, количество найденных и добавленных серий, итоговый тип шаблона, наличие url и stream. Значения токенов не выводятся.
+- video-request, video — факт входа в action, параметры маршрута без секретов, блокировка и запуск Playwright.
+- network-request, network-failed, network-movie-response, route-movie — запросы браузера, ошибки транспорта и форма ответа POST /movies/ без тела и значений полей.
+- route-iframe, network-iframe-response, player-navigation, player-page-error, player-console, player-websocket — загрузка страницы/iframe, ошибки JavaScript и WS.
+- network-response, network-candidate, network-cache, player-pause — статусы HLS/media ответов, классификация и сохранение ресурсов.
+- player — таймаут с агрегатными счётчиками запросов, ошибок, media responses и сохранённых ресурсов.
+- local-trans, local-ts, cache-wait, cache-seek — выдача локальных ресурсов и cache wait.
+
+Диагностика не выводит значения query string, токены, cookie, POST body, подписанные URL или полный upstream path. Для одного теста сохраните весь блок [Mirage] от index-request до ошибки, не только последние строки.

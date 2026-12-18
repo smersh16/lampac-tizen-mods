@@ -39,8 +39,44 @@ public class MirageController : BaseOnlineController<ModuleConf>
     void DiagException(string stage, Exception ex)
     {
         if (init?.debug != true || ex == null) return;
-        string message = Regex.Replace(ex.Message ?? string.Empty, @"https?://[^\s""'<>]+", m => SafeEndpoint(m.Value));
-        Diag(stage, $"exception={ex.GetType().Name}; message={message}");
+        Diag(stage, $"exception={ex.GetType().Name}; message={SafeDiagnosticText(ex.Message)}");
+    }
+
+    static string SafeDiagnosticText(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        value = Regex.Replace(value, @"https?://[^\s""'<>]+", m => SafeEndpoint(m.Value));
+        value = Regex.Replace(value, @"(?i)\b(token_movie|token|sid|borth|pnk|pnr|pnw|pnc|loadId|refToken|authorization|cookie)\b\s*[:=]\s*[^&\s,;""']+", "$1=[redacted]");
+        value = Regex.Replace(value, @"(?<![A-Za-z0-9])[A-Za-z0-9_-]{36,}(?![A-Za-z0-9])", "[opaque-redacted]");
+        return value.Length > 240 ? value.Substring(0, 240) : value;
+    }
+
+    static string JsonShape(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "empty";
+        try
+        {
+            JToken root = JToken.Parse(value);
+            string keys = root is JObject obj ? string.Join(",", obj.Properties().Select(p => p.Name).Take(24)) : root.Type.ToString();
+            IEnumerable<JProperty> properties = root is JContainer container
+                ? container.DescendantsAndSelf().OfType<JProperty>()
+                : Enumerable.Empty<JProperty>();
+            bool tokenPresent = properties.Any(p => p.Name.Equals("token_movie", StringComparison.OrdinalIgnoreCase) || p.Name.Equals("token", StringComparison.OrdinalIgnoreCase));
+            properties = root is JContainer container2
+                ? container2.DescendantsAndSelf().OfType<JProperty>()
+                : Enumerable.Empty<JProperty>();
+            bool hlsPresent = properties.Any(p => p.Name.IndexOf("hls", StringComparison.OrdinalIgnoreCase) >= 0 || p.Name.IndexOf("playlist", StringComparison.OrdinalIgnoreCase) >= 0);
+            return $"json=true; root={root.Type}; keys={keys}; token_fields_present={tokenPresent}; hls_fields_present={hlsPresent}";
+        }
+        catch { return $"json=false; chars={value.Length}"; }
+    }
+
+    ActionResult ContentTplDiagnostic(ITplResult tpl, string stage)
+    {
+        Diag(stage, $"template; type={tpl?.GetType().Name ?? "null"}; empty={tpl?.IsEmpty}; rjson_query={Request.Query.ContainsKey("rjson")}; accept_json={Request.Headers["Accept"].ToString().Contains("json", StringComparison.OrdinalIgnoreCase)}");
+        var result = ContentTpl(tpl);
+        Diag(stage, $"response; action={result?.GetType().Name ?? "null"}; status={Response.StatusCode}; content_type={Response.ContentType ?? "unset"}");
+        return result;
     }
 
     static string SafeEndpoint(string value)
@@ -96,316 +132,380 @@ public class MirageController : BaseOnlineController<ModuleConf>
     [Route("lite/mirage")]
     async public Task<ActionResult> Index(string orid, string imdb_id, long kinopoisk_id, string title, string original_title, byte serial, string original_language, short year, int t = -1, short s = -1, bool origsource = false, bool rjson = false, bool similar = false)
     {
-        if (similar)
-            return await RouteSpiderSearch(title, origsource, rjson);
-
-        if (await IsRequestBlocked(rch: false))
-            return badInitMsg;
-
-        Diag("index", $"start; kp={kinopoisk_id}; imdb_present={!string.IsNullOrEmpty(imdb_id)}; year={year}; serial={serial}");
-        var result = await search(orid, imdb_id, kinopoisk_id, title, serial, original_language, year);
-        Diag("index", $"search result; category={result.category_id}; data_present={result.data != null}; refresh_proxy={result.refresh_proxy}");
-        if (result.category_id == 0 || result.data == null)
-            return OnError();
-
-        JToken data = result.data;
-        string tokenMovie = data["token_movie"] != null ? data.Value<string>("token_movie") : null;
-        Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}");
-        var frame = await iframe(tokenMovie);
-        Diag("index", $"iframe result; success={frame.all != null}; active_present={frame.active != null}");
-        if (frame.all == null)
-            return OnError();
-
-        if (result.category_id is 1 or 3)
-        {
-            #region Фильм
-            var videos = frame.all["theatrical"].ToObject<Dictionary<string, Dictionary<string, JObject>>>();
-
-            var mtpl = new MovieTpl(title, original_title, videos.Count);
-
-            foreach (var i in videos)
+        var indexTimer = Stopwatch.StartNew();
+        string indexStage = "request";
+        Diag("index-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; serial={serial}; season={s}; translation={t}; rjson_arg={rjson}; similar={similar}; orid_present={!string.IsNullOrEmpty(orid)}; imdb_present={!string.IsNullOrEmpty(imdb_id)}; title_present={!string.IsNullOrEmpty(title)}");
+        try
+        {    
+            if (similar)
             {
-                var file = i.Value.First().Value;
-
-                string translation = file.Value<string>("translation");
-                string quality = file.Value<string>("quality");
-                long id = file.Value<long>("id");
-                bool uhd = init.m4s ? file.Value<bool>("uhd") : false;
-
-                string link = $"{host}/lite/mirage/video?id_file={id}&token_movie={data.Value<string>("token_movie")}";
-                mtpl.Append(
-                    translation,
-                    link,
-                    "call",
-                    accsArgs($"{link.Replace("/video", "/video.m3u8")}&play=true"),
-                    voice_name: uhd ? "2160p" : quality,
-                    quality: uhd ? "2160p" : ""
-                );
+                Diag("index-request", "branch=similar-search");
+                return await RouteSpiderSearch(title, origsource, rjson);
             }
-
-            return ContentTpl(mtpl);
-            #endregion
-        }
-        else
-        {
-            #region Сериал
-            string defaultargs = $"&orid={orid}&imdb_id={imdb_id}&kinopoisk_id={kinopoisk_id}&title={HttpUtility.UrlEncode(title)}&original_title={HttpUtility.UrlEncode(original_title)}&year={year}&original_language={original_language}";
-
-            if (s == -1)
+    
+            bool blocked = await IsRequestBlocked(rch: false);
+            Diag("index-request", $"blocked={blocked}");
+            if (blocked) return badInitMsg;
+    
+            indexStage = "search";
+            Diag("index", $"start; kp={kinopoisk_id}; imdb_present={!string.IsNullOrEmpty(imdb_id)}; year={year}; serial={serial}; season={s}; translation={t}");
+            var indexTimerStage = Stopwatch.StartNew();
+            var result = await search(orid, imdb_id, kinopoisk_id, title, serial, original_language, year);
+            Diag("index", $"search result; category={result.category_id}; data_present={result.data != null}; refresh_proxy={result.refresh_proxy}; elapsed_ms={indexTimerStage.ElapsedMilliseconds}");
+            if (result.category_id == 0 || result.data == null)
             {
-                #region Сезоны
-                string q = null;
-
-                try
+                Diag("index", $"failed; reason=search_result_empty; category={result.category_id}; data_present={result.data != null}");
+                return OnError();
+            }
+    
+            JToken data = result.data;
+            string tokenMovie = data["token_movie"] != null ? data.Value<string>("token_movie") : null;
+            Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}");
+            indexStage = "iframe";
+            var iframeTimer = Stopwatch.StartNew();
+            var frame = await iframe(tokenMovie);
+            string allKeys = frame.all is JObject allObject ? string.Join(",", allObject.Properties().Select(p => p.Name).Take(32)) : "not-object";
+            Diag("index", $"iframe result; success={frame.all != null}; active_present={frame.active != null}; all_type={frame.all?.Type.ToString() ?? "null"}; all_keys={allKeys}; elapsed_ms={iframeTimer.ElapsedMilliseconds}");
+            if (frame.all == null)
+            {
+                Diag("index", "failed; reason=iframe_all_missing");
+                return OnError();
+            }
+    
+            if (result.category_id is 1 or 3)
+            {
+                #region Фильм
+                indexStage = "movie-template";
+                var videos = frame.all["theatrical"].ToObject<Dictionary<string, Dictionary<string, JObject>>>();
+                Diag("movie-list", $"source=theatrical; source_count={videos.Count}");
+                var mtpl = new MovieTpl(title, original_title, videos.Count);
+    
+                foreach (var i in videos)
                 {
-                    if (init.m4s)
-                        q = frame.active.Value<bool>("uhd") == true ? "2160p" : null;
+                    var file = i.Value.First().Value;
+    
+                    string translation = file.Value<string>("translation");
+                    string quality = file.Value<string>("quality");
+                    long id = file.Value<long>("id");
+                    bool uhd = init.m4s ? file.Value<bool>("uhd") : false;
+    
+                    string link = $"{host}/lite/mirage/video?id_file={id}&token_movie={data.Value<string>("token_movie")}";
+                    mtpl.Append(
+                        translation,
+                        link,
+                        "call",
+                        accsArgs($"{link.Replace("/video", "/video.m3u8")}&play=true"),
+                        voice_name: uhd ? "2160p" : quality,
+                        quality: uhd ? "2160p" : ""
+                    );
                 }
-                catch { }
-
-                Dictionary<string, JToken> seasons;
-                if (frame.all["seasons"] != null)
-                    seasons = frame.all["seasons"].ToObject<Dictionary<string, JToken>>();
-                else
-                    seasons = frame.all.ToObject<Dictionary<string, JToken>>();
-
-                if (seasons.First().Key.StartsWith("t"))
-                {
-                    var tpl = new SeasonTpl(q);
-
-                    var seasonNumbers = new HashSet<short>();
-
-                    foreach (var translation in seasons)
-                    {
-                        var file = translation.Value["file"];
-                        if (file == null)
-                            continue;
-
-                        foreach (var season in file.ToObject<Dictionary<string, object>>())
-                        {
-                            if (short.TryParse(season.Key, out short seasonNumber))
-                                seasonNumbers.Add(seasonNumber);
-                        }
-                    }
-
-                    if (!seasonNumbers.Any())
-                        seasonNumbers.Add(frame.active.Value<short>("seasons"));
-
-                    foreach (short i in seasonNumbers.OrderBy(i => i))
-                    {
-                        tpl.Append(
-                            $"{i} сезон",
-                            $"{host}/lite/mirage?rjson={rjson}&s={i}{defaultargs}",
-                            i.ToString()
-                        );
-                    }
-
-                    return ContentTpl(tpl);
-                }
-                else
-                {
-                    var tpl = new SeasonTpl(q, seasons.Count);
-
-                    foreach (var season in seasons)
-                    {
-                        tpl.Append(
-                            $"{season.Key} сезон",
-                            $"{host}/lite/mirage?rjson={rjson}&s={season.Key}{defaultargs}",
-                            season.Key
-                        );
-                    }
-
-                    return ContentTpl(tpl);
-                }
+    
+                return ContentTplDiagnostic(mtpl, "movie-list");
                 #endregion
             }
             else
             {
-                var vtpl = new VoiceTpl();
-                var etpl = new EpisodeTpl();
-                var voices = new HashSet<int>();
-
-                string sArhc = s.ToString();
-
-                if (frame.all[sArhc] is JArray)
+                #region Сериал
+                string defaultargs = $"&orid={orid}&imdb_id={imdb_id}&kinopoisk_id={kinopoisk_id}&title={HttpUtility.UrlEncode(title)}&original_title={HttpUtility.UrlEncode(original_title)}&year={year}&original_language={original_language}";
+    
+                if (s == -1)
                 {
-                    #region Перевод
-                    foreach (var episode in frame.all[sArhc])
+                    indexStage = "season-template";
+                    Diag("season-list", $"start; all_type={frame.all.Type}; all_keys={allKeys}");
+                    #region Сезоны
+                    string q = null;
+    
+                    try
                     {
-                        foreach (var voice in episode.ToObject<Dictionary<string, JObject>>().Select(i => i.Value))
+                        if (init.m4s)
+                            q = frame.active.Value<bool>("uhd") == true ? "2160p" : null;
+                    }
+                    catch { }
+    
+                    Dictionary<string, JToken> seasons;
+                    if (frame.all["seasons"] != null)
+                        seasons = frame.all["seasons"].ToObject<Dictionary<string, JToken>>();
+                    else
+                        seasons = frame.all.ToObject<Dictionary<string, JToken>>();
+    
+                    if (seasons.Count == 0)
+                    {
+                        Diag("season-list", "failed; reason=season_collection_empty");
+                        return OnError();
+                    }
+                    Diag("season-list", $"source_count={seasons.Count}; source_keys={string.Join(",", seasons.Keys.Take(32))}");
+                    if (seasons.First().Key.StartsWith("t"))
+                    {
+                        var tpl = new SeasonTpl(q);
+    
+                        var seasonNumbers = new HashSet<short>();
+    
+                        foreach (var translation in seasons)
                         {
+                            var file = translation.Value["file"];
+                            if (file == null)
+                                continue;
+    
+                            foreach (var season in file.ToObject<Dictionary<string, object>>())
+                            {
+                                if (short.TryParse(season.Key, out short seasonNumber))
+                                    seasonNumbers.Add(seasonNumber);
+                            }
+                        }
+    
+                        if (!seasonNumbers.Any())
+                            seasonNumbers.Add(frame.active.Value<short>("seasons"));
+    
+                        foreach (short i in seasonNumbers.OrderBy(i => i))
+                        {
+                            tpl.Append(
+                                $"{i} сезон",
+                                $"{host}/lite/mirage?rjson={rjson}&s={i}{defaultargs}",
+                                i.ToString()
+                            );
+                        }
+    
+                        Diag("season-list", $"result=translation-tree; season_count={seasonNumbers.Count}; seasons={string.Join(",", seasonNumbers.OrderBy(x => x))}");
+                        return ContentTplDiagnostic(tpl, "season-list");
+                    }
+                    else
+                    {
+                        var tpl = new SeasonTpl(q, seasons.Count);
+    
+                        foreach (var season in seasons)
+                        {
+                            tpl.Append(
+                                $"{season.Key} сезон",
+                                $"{host}/lite/mirage?rjson={rjson}&s={season.Key}{defaultargs}",
+                                season.Key
+                            );
+                        }
+    
+                        return ContentTplDiagnostic(tpl, "season-list");
+                    }
+                    #endregion
+                }
+                else
+                {
+                    indexStage = "episode-template";
+                    var vtpl = new VoiceTpl();
+                    var etpl = new EpisodeTpl();
+                    var voices = new HashSet<int>();
+                    string episodeBranch = "unknown";
+                    int episodeRecords = 0, episodeMatches = 0, episodeAppended = 0, episodeSkipped = 0;
+                    string sArhc = s.ToString();
+                    JToken selectedSeason = frame.all[sArhc];
+                    Diag("episode-list", $"start; season={s}; translation_requested={t}; season_present={selectedSeason != null}; season_type={selectedSeason?.Type.ToString() ?? "missing"}; all_type={frame.all.Type}; all_keys={allKeys}");
+                    if (selectedSeason == null)
+                    {
+                        Diag("episode-list", $"failed; reason=season_key_missing; season={s}");
+                        return OnError();
+                    }
+    
+                    if (selectedSeason is JArray)
+                    {
+                        episodeBranch = "season-array";
+                        #region Перевод
+                        foreach (var episode in frame.all[sArhc])
+                        {
+                            foreach (var voice in episode.ToObject<Dictionary<string, JObject>>().Select(i => i.Value))
+                            {
+                                int id_translation = voice.Value<int>("id_translation");
+                                if (voices.Contains(id_translation))
+                                    continue;
+    
+                                voices.Add(id_translation);
+    
+                                if (t == -1)
+                                    t = id_translation;
+    
+                                vtpl.Append(
+                                    voice.Value<string>("translation"),
+                                    t == id_translation,
+                                    $"{host}/lite/mirage?rjson={rjson}&s={s}&t={id_translation}{defaultargs}"
+                                );
+                            }
+                        }
+                        #endregion
+    
+                        foreach (var episode in frame.all[sArhc])
+                        {
+                            episodeRecords++;
+                            foreach (var voice in episode.ToObject<Dictionary<string, JObject>>().Select(i => i.Value))
+                            {
+                                if (voice.Value<int>("id_translation") != t)
+                                    continue;
+                                episodeMatches++;
+    
+                                string translation = voice.Value<string>("translation");
+                                short e = voice.Value<short>("episode");
+    
+                                string link = $"{host}/lite/mirage/video?id_file={voice.Value<long>("id")}&token_movie={data.Value<string>("token_movie")}";
+                                string streamlink = accsArgs($"{link.Replace("/video", "/video.m3u8")}&play=true");
+    
+                                if (e > 0)
+                                {
+                                    etpl.Append(
+                                        $"{e} серия",
+                                        title ?? original_title,
+                                        s,
+                                        e,
+                                        link,
+                                        "call",
+                                        voice_name: translation,
+                                        streamlink: streamlink
+                                    );
+                                    episodeAppended++;
+                                }
+                                else episodeSkipped++;
+                            }
+                        }
+                    }
+                    else if (frame.all.ToObject<Dictionary<string, object>>().First().Key.StartsWith("t"))
+                    {
+                        episodeBranch = "translation-tree";
+                        #region Перевод
+                        foreach (var node in frame.all)
+                        {
+                            if (!node.First["file"].ToObject<Dictionary<string, object>>().ContainsKey(sArhc))
+                                continue;
+    
+                            var voice = node.First["file"].First.First.First.First;
                             int id_translation = voice.Value<int>("id_translation");
                             if (voices.Contains(id_translation))
                                 continue;
-
+    
                             voices.Add(id_translation);
-
+    
                             if (t == -1)
                                 t = id_translation;
-
+    
                             vtpl.Append(
                                 voice.Value<string>("translation"),
                                 t == id_translation,
                                 $"{host}/lite/mirage?rjson={rjson}&s={s}&t={id_translation}{defaultargs}"
                             );
                         }
-                    }
-                    #endregion
-
-                    foreach (var episode in frame.all[sArhc])
-                    {
-                        foreach (var voice in episode.ToObject<Dictionary<string, JObject>>().Select(i => i.Value))
+                        #endregion
+    
+                        foreach (var node in frame.all)
                         {
-                            if (voice.Value<int>("id_translation") != t)
-                                continue;
-
-                            string translation = voice.Value<string>("translation");
-                            short e = voice.Value<short>("episode");
-
-                            string link = $"{host}/lite/mirage/video?id_file={voice.Value<long>("id")}&token_movie={data.Value<string>("token_movie")}";
-                            string streamlink = accsArgs($"{link.Replace("/video", "/video.m3u8")}&play=true");
-
-                            if (e > 0)
+                            foreach (var season in node.First["file"].ToObject<Dictionary<string, object>>())
                             {
-                                etpl.Append(
-                                    $"{e} серия",
-                                    title ?? original_title,
-                                    s,
-                                    e,
-                                    link,
-                                    "call",
-                                    voice_name: translation,
-                                    streamlink: streamlink
-                                );
-                            }
-                        }
-                    }
-                }
-                else if (frame.all.ToObject<Dictionary<string, object>>().First().Key.StartsWith("t"))
-                {
-                    #region Перевод
-                    foreach (var node in frame.all)
-                    {
-                        if (!node.First["file"].ToObject<Dictionary<string, object>>().ContainsKey(sArhc))
-                            continue;
-
-                        var voice = node.First["file"].First.First.First.First;
-                        int id_translation = voice.Value<int>("id_translation");
-                        if (voices.Contains(id_translation))
-                            continue;
-
-                        voices.Add(id_translation);
-
-                        if (t == -1)
-                            t = id_translation;
-
-                        vtpl.Append(
-                            voice.Value<string>("translation"),
-                            t == id_translation,
-                            $"{host}/lite/mirage?rjson={rjson}&s={s}&t={id_translation}{defaultargs}"
-                        );
-                    }
-                    #endregion
-
-                    foreach (var node in frame.all)
-                    {
-                        foreach (var season in node.First["file"].ToObject<Dictionary<string, object>>())
-                        {
-                            if (season.Key != sArhc)
-                                continue;
-
-                            if (season.Value is JArray sjar)
-                            {
-
-                            }
-                            else if (season.Value is JObject sjob)
-                            {
-                                foreach (var episode in sjob.ToObject<Dictionary<string, JObject>>())
+                                if (season.Key != sArhc)
+                                    continue;
+    
+                                if (season.Value is JArray sjar)
                                 {
-                                    if (episode.Value.Value<int>("id_translation") != t)
-                                        continue;
-
-                                    string translation = episode.Value.Value<string>("translation");
-                                    short e = episode.Value.Value<short>("episode");
-
-                                    string link = $"{host}/lite/mirage/video?id_file={episode.Value.Value<long>("id")}&token_movie={data.Value<string>("token_movie")}";
-                                    string streamlink = accsArgs($"{link.Replace("/video", "/video.m3u8")}&play=true");
-
-                                    if (e > 0)
+                                    episodeBranch = "translation-tree-array-season";
+                                    Diag("episode-list", $"unsupported_shape=translation-season-array; season={s}; item_count={sjar.Count}");
+                                }
+                                else if (season.Value is JObject sjob)
+                                {
+                                    foreach (var episode in sjob.ToObject<Dictionary<string, JObject>>())
                                     {
-                                        etpl.Append(
-                                            $"{e} серия",
-                                            title ?? original_title,
-                                            s,
-                                            e,
-                                            link,
-                                            "call",
-                                            voice_name: translation,
-                                            streamlink: streamlink
-                                        );
+                                        episodeRecords++;
+                                        if (episode.Value.Value<int>("id_translation") != t)
+                                            continue;
+                                        episodeMatches++;
+    
+                                        string translation = episode.Value.Value<string>("translation");
+                                        short e = episode.Value.Value<short>("episode");
+    
+                                        string link = $"{host}/lite/mirage/video?id_file={episode.Value.Value<long>("id")}&token_movie={data.Value<string>("token_movie")}";
+                                        string streamlink = accsArgs($"{link.Replace("/video", "/video.m3u8")}&play=true");
+    
+                                        if (e > 0)
+                                        {
+                                            etpl.Append(
+                                                $"{e} серия",
+                                                title ?? original_title,
+                                                s,
+                                                e,
+                                                link,
+                                                "call",
+                                                voice_name: translation,
+                                                streamlink: streamlink
+                                            );
+                                            episodeAppended++;
+                                        }
+                                        else episodeSkipped++;
                                     }
                                 }
                             }
                         }
                     }
-                }
-                else
-                {
-                    #region Перевод
-                    foreach (var episode in frame.all[sArhc].ToObject<Dictionary<string, Dictionary<string, JObject>>>())
+                    else
                     {
-                        foreach (var voice in episode.Value.Select(i => i.Value))
+                        episodeBranch = "season-object";
+                        #region Перевод
+                        foreach (var episode in frame.all[sArhc].ToObject<Dictionary<string, Dictionary<string, JObject>>>())
                         {
-                            int id_translation = voice.Value<int>("id_translation");
-                            if (voices.Contains(id_translation))
-                                continue;
-
-                            voices.Add(id_translation);
-
-                            if (t == -1)
-                                t = id_translation;
-
-                            vtpl.Append(
-                                voice.Value<string>("translation"),
-                                t == id_translation,
-                                $"{host}/lite/mirage?rjson={rjson}&s={s}&t={id_translation}{defaultargs}"
-                            );
+                            foreach (var voice in episode.Value.Select(i => i.Value))
+                            {
+                                int id_translation = voice.Value<int>("id_translation");
+                                if (voices.Contains(id_translation))
+                                    continue;
+    
+                                voices.Add(id_translation);
+    
+                                if (t == -1)
+                                    t = id_translation;
+    
+                                vtpl.Append(
+                                    voice.Value<string>("translation"),
+                                    t == id_translation,
+                                    $"{host}/lite/mirage?rjson={rjson}&s={s}&t={id_translation}{defaultargs}"
+                                );
+                            }
+                        }
+                        #endregion
+    
+                        foreach (var episode in frame.all[sArhc].ToObject<Dictionary<string, Dictionary<string, JObject>>>())
+                        {
+                            foreach (var voice in episode.Value.Select(i => i.Value))
+                            {
+                                episodeRecords++;
+                                string translation = voice.Value<string>("translation");
+                                if (voice.Value<int>("id_translation") != t)
+                                    continue;
+                                episodeMatches++;
+    
+                                string link = $"{host}/lite/mirage/video?id_file={voice.Value<long>("id")}&token_movie={data.Value<string>("token_movie")}";
+                                string streamlink = accsArgs($"{link.Replace("/video", "/video.m3u8")}&play=true");
+    
+                                etpl.Append(
+                                    $"{episode.Key} серия",
+                                    title ?? original_title,
+                                    s,
+                                    episode.Key,
+                                    link,
+                                    "call",
+                                    voice_name: translation,
+                                    streamlink: streamlink
+                                );
+                                episodeAppended++;
+                            }
                         }
                     }
-                    #endregion
-
-                    foreach (var episode in frame.all[sArhc].ToObject<Dictionary<string, Dictionary<string, JObject>>>())
-                    {
-                        foreach (var voice in episode.Value.Select(i => i.Value))
-                        {
-                            string translation = voice.Value<string>("translation");
-                            if (voice.Value<int>("id_translation") != t)
-                                continue;
-
-                            string link = $"{host}/lite/mirage/video?id_file={voice.Value<long>("id")}&token_movie={data.Value<string>("token_movie")}";
-                            string streamlink = accsArgs($"{link.Replace("/video", "/video.m3u8")}&play=true");
-
-                            etpl.Append(
-                                $"{episode.Key} серия",
-                                title ?? original_title,
-                                s,
-                                episode.Key,
-                                link,
-                                "call",
-                                voice_name: translation,
-                                streamlink: streamlink
-                            );
-                        }
-                    }
+    
+                    etpl.Append(vtpl);
+                    var firstEpisode = etpl.data?.FirstOrDefault();
+                    Diag("episode-list", $"built; branch={episodeBranch}; season={s}; voices={voices.Count}; selected_translation={t}; records={episodeRecords}; matches={episodeMatches}; appended={episodeAppended}; skipped_invalid_episode={episodeSkipped}; template_count={etpl.Length}; empty={etpl.IsEmpty}; first_method={firstEpisode?.method ?? "none"}; first_url={SafeEndpoint(firstEpisode?.url)}; first_stream={SafeEndpoint(firstEpisode?.stream)}");
+                    return ContentTplDiagnostic(etpl, "episode-list");
                 }
-
-                etpl.Append(vtpl);
-
-                return ContentTpl(etpl);
+                #endregion
             }
-            #endregion
+        
+        }
+        catch (Exception ex)
+        {
+            DiagException("index-exception", ex);
+            Diag("index", $"failed; stage={indexStage}; elapsed_ms={indexTimer.ElapsedMilliseconds}");
+            return OnError();
         }
     }
+
 
 
     #region Video
@@ -414,8 +514,10 @@ public class MirageController : BaseOnlineController<ModuleConf>
     [Route("lite/mirage/video.m3u8")]
     async public Task<ActionResult> Video(long id_file, string token_movie, bool play, string ts = null)
     {
-        if (await IsRequestBlocked(rch: false))
-            return badInitMsg;
+        Diag("video-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; id_file={id_file}; token_movie_present={!string.IsNullOrEmpty(token_movie)}; play={play}; ts_override={ts ?? "default"}");
+        bool blocked = await IsRequestBlocked(rch: false);
+        Diag("video-request", $"blocked={blocked}");
+        if (blocked) return badInitMsg;
 
         Diag("video", $"start; id_file={id_file}; play={play}; ts_override={ts ?? "default"}");
         bool useTs = UseTs(ts) && await MirageRemux.IsAvailable(init.ffmpeg);
@@ -1028,6 +1130,52 @@ public class MirageController : BaseOnlineController<ModuleConf>
             page = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
             if (page == null) { Diag("player", "page creation failed"); return default; }
             Diag("player", "page created");
+            int requestEvents = 0, requestFailures = 0, mediaResponses = 0, capturedResources = 0, moviePostResponses = 0;
+
+            page.Request += (_, request) =>
+            {
+                try
+                {
+                    bool relevant = (request.Method == "POST" && request.Url.Contains("/movies/")) ||
+                        request.Url.Contains("token_movie=") ||
+                        request.Url.StartsWith("ws", StringComparison.OrdinalIgnoreCase) ||
+                        request.ResourceType == "document" || request.ResourceType == "media" ||
+                        request.ResourceType == "xhr" || request.ResourceType == "fetch";
+                    if (!relevant) return;
+                    Interlocked.Increment(ref requestEvents);
+                    Diag("network-request", $"method={request.Method}; endpoint={SafeEndpoint(request.Url)}; resource={request.ResourceType}; post_data_present={request.PostData != null}");
+                }
+                catch (Exception ex) { DiagException("network-request", ex); }
+            };
+
+            page.RequestFailed += (_, request) =>
+            {
+                try
+                {
+                    bool relevant = (request.Method == "POST" && request.Url.Contains("/movies/")) ||
+                        request.Url.Contains("token_movie=") ||
+                        request.Url.StartsWith("ws", StringComparison.OrdinalIgnoreCase) ||
+                        request.ResourceType == "document" || request.ResourceType == "media" ||
+                        request.ResourceType == "xhr" || request.ResourceType == "fetch";
+                    if (!relevant) return;
+                    Interlocked.Increment(ref requestFailures);
+                    Diag("network-failed", $"method={request.Method}; endpoint={SafeEndpoint(request.Url)}; resource={request.ResourceType}; failure={SafeDiagnosticText(request.Failure)}");
+                }
+                catch (Exception ex) { DiagException("network-failed", ex); }
+            };
+
+            page.PageError += (_, error) => Diag("player-page-error", SafeDiagnosticText(error));
+            page.Console += (_, message) =>
+            {
+                if (message.Type == "error" || message.Type == "warning")
+                    Diag("player-console", $"type={message.Type}; message={SafeDiagnosticText(message.Text)}");
+            };
+            page.FrameNavigated += (_, frame) =>
+            {
+                if (frame == page.MainFrame)
+                    Diag("player-navigation", $"main_frame={SafeEndpoint(frame.Url)}");
+            };
+            page.WebSocket += (_, socket) => Diag("player-websocket", $"opened; endpoint={SafeEndpoint(socket.Url)}");
 
             await page.RouteAsync("**/*", async route =>
             {
@@ -1062,6 +1210,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         }).ConfigureAwait(false);
 
                         string body = await fetchResponse.TextAsync().ConfigureAwait(false);
+                        string iframeContentType = fetchResponse.Headers.TryGetValue("content-type", out var iframeCt) ? iframeCt : string.Empty;
+                        Diag("route-iframe", $"response; status={fetchResponse.Status}; content_type={iframeContentType}; body_chars={body.Length}; player_marker={body.Contains("player", StringComparison.OrdinalIgnoreCase)}");
 
                         var injected = @"
                                 <script>
@@ -1080,6 +1230,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     else if (route.Request.Method == "POST" && route.Request.Url.Contains("/movies/"))
                     {
                         string newUrl = Regex.Replace(route.Request.Url, "/[0-9]+$", $"/{id_file}");
+                        Diag("route-movie", $"rewrite; source={SafeEndpoint(route.Request.Url)}; target={SafeEndpoint(newUrl)}; id_file={id_file}; post_data_present={route.Request.PostData != null}");
 
                         var fetchHeaders = route.Request.Headers;
                         fetchHeaders.TryAdd("accept-encoding", "gzip, deflate, br, zstd");
@@ -1101,6 +1252,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         }).ConfigureAwait(false);
 
                         string json = await fetchResponse.TextAsync().ConfigureAwait(false);
+                        string movieContentType = fetchResponse.Headers.TryGetValue("content-type", out var movieCt) ? movieCt : string.Empty;
+                        Diag("route-movie", $"response; status={fetchResponse.Status}; content_type={movieContentType}; body_chars={json.Length}; {JsonShape(json)}");
 
                         await route.FulfillAsync(new RouteFulfillOptions
                         {
@@ -1113,6 +1266,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     {
                         if (route.Request.Url.Contains("/stat") || route.Request.Url.Contains("/lists.php"))
                         {
+                            Diag("route", $"aborted; reason=excluded_endpoint; endpoint={SafeEndpoint(route.Request.Url)}");
                             await route.AbortAsync();
                             return;
                         }
@@ -1128,11 +1282,25 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
             page.Response += async (sender, response) =>
             {
-                if (response.Request.Method != "GET")
-                    return;
-
                 try
                 {
+                    if (response.Request.Method == "POST" && response.Url.Contains("/movies/"))
+                    {
+                        Interlocked.Increment(ref moviePostResponses);
+                        string movieBody = await response.TextAsync().ConfigureAwait(false);
+                        string movieResponseType = response.Headers.TryGetValue("content-type", out var movieCt) ? movieCt : string.Empty;
+                        Diag("network-movie-response", $"status={response.Status}; content_type={movieResponseType}; body_chars={movieBody.Length}; {JsonShape(movieBody)}");
+                        return;
+                    }
+                    if (response.Request.Method == "GET" && response.Url.Contains("token_movie="))
+                    {
+                        string iframeBody = await response.TextAsync().ConfigureAwait(false);
+                        string iframeResponseType = response.Headers.TryGetValue("content-type", out var iframeCt) ? iframeCt : string.Empty;
+                        Diag("network-iframe-response", $"status={response.Status}; content_type={iframeResponseType}; body_chars={iframeBody.Length}; player_marker={iframeBody.Contains("player", StringComparison.OrdinalIgnoreCase)}");
+                        return;
+                    }
+                    if (response.Request.Method != "GET") return;
+
                     string contentType = response.Headers.TryGetValue("content-type", out var ct) ? ct : string.Empty;
                     string path = new Uri(response.Url).AbsolutePath.ToLowerInvariant();
                     bool playlist = path.EndsWith(".m3u8") ||
@@ -1154,8 +1322,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                          response.Request.ResourceType == "fetch" ||
                          response.Request.ResourceType == "media");
 
-                    if (!mediaLike && !opaqueCandidate)
-                        return;
+                    if (!mediaLike && !opaqueCandidate) return;
+                    Interlocked.Increment(ref mediaResponses);
 
                     if (response.Status < 200 || response.Status >= 300)
                     {
@@ -1170,7 +1338,10 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (!mediaLike)
                     {
                         if (!LooksLikeMediaPayload(body, out bool sniffedPlaylist, out string detectedType))
+                        {
+                            Diag("network-candidate", $"ignored; reason=body_not_media; endpoint={SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}; bytes={body.Length}");
                             return;
+                        }
                         playlist = sniffedPlaylist;
                         segment = !sniffedPlaylist && detectedType != "video/mp4";
                         contentType = detectedType;
@@ -1187,7 +1358,10 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     var resource = MirageResourceCache.Register(response.Url, contentType);
                     if (resource == null)
+                    {
+                        Diag("network-cache", $"ignored; reason=resource_registration_failed; endpoint={SafeEndpoint(response.Url)}; content_type={contentType}; bytes={body.Length}");
                         return;
+                    }
 
                     if (playlist)
                     {
@@ -1197,7 +1371,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     }
 
                     MirageResourceCache.Save(resource, body);
-                    Diag("network-cache", $"saved; resource={resource.Id}; type={contentType}; bytes={body.Length}");
+                    Interlocked.Increment(ref capturedResources);
+                    Diag("network-cache", $"saved; resource={resource.Id}; type={contentType}; playlist={playlist}; segment={segment}; bytes={body.Length}");
 
                     if (segment && !tcsPageResponse.Task.IsCompleted)
                     {
@@ -1221,20 +1396,30 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 }
             };
 
-            PlaywrightBase.GotoAsync(page, "https://kinogo-fun.tv/");
+            Diag("player-navigation", "goto_requested; endpoint=https://kinogo-fun.tv/");
+            var navigationTask = PlaywrightBase.GotoAsync(page, "https://kinogo-fun.tv/");
+            _ = navigationTask.ContinueWith(task =>
+            {
+                if (task.IsFaulted) DiagException("player-navigation", task.Exception?.GetBaseException());
+                else if (task.IsCanceled) Diag("player-navigation", "goto_canceled");
+                else Diag("player-navigation", "goto_completed");
+            }, TaskScheduler.Default);
 
-            if (await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)))
+            try { await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
+            catch (TimeoutException)
             {
-                Diag("player", $"first media response captured; elapsed_ms={movieStarted.ElapsedMilliseconds}");
-                if (string.IsNullOrEmpty(masterResourceId))
-                    return default;
-                return $"{host}/lite/mirage/trans/{masterResourceId}";
-            }
-            else
-            {
-                await page.CloseAsync();
+                Diag("player", $"timeout; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}; page_url={SafeEndpoint(page?.Url)}");
+                if (page != null) await page.CloseAsync();
                 return default;
             }
+
+            Diag("player", $"first media response captured; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}");
+            if (string.IsNullOrEmpty(masterResourceId))
+            {
+                Diag("player", "failed; first_segment_seen=true; playlist_not_captured");
+                return default;
+            }
+            return $"{host}/lite/mirage/trans/{masterResourceId}";
         }
         catch (Exception ex)
         {
