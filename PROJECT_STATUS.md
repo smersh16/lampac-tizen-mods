@@ -6,7 +6,7 @@
 
 - Основной репозиторий: https://github.com/smersh16/lampac-tizen-mods
 - Рабочая ветка: `fix/miragets-diag-lifecycle` (от `fix/miragets-resource-mapping`).
-- Кодовые изменения опубликованы в ветке `fix/miragets-diag-lifecycle`; CI ожидается. База: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`.
+- HEAD ветки: `f38a0e32d4c3fd8ab3b54dd0a28770f5445cb2b8` (исправление lifecycle диагностики и документация). База: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`. GitHub Actions run `50292914928` выполняет `Build every module`.
 - Исследовательский репозиторий: https://github.com/smersh16/br
 - Исследовательская ветка: `main`
 - Подтверждённый HEAD исследовательского репозитория: `b22ceb53a8553feb71b0dc04079e6eaeeddc4452`
@@ -67,4 +67,4 @@
 - Подтверждённая причина падения: отложенный Playwright callback обращался к HttpContext.TraceIdentifier после освобождения IFeatureCollection.
 - В отдельной ветке fix/miragets-diag-lifecycle подготовлено исправление: захват TraceIdentifier в начале HTTP action, передача строки в Playwright callbacks, no-throw Diag/DiagException, защита event callbacks и Response.OnCompleted.
 - Изменения не затрагивают HLS, ResourceCache, remux, качество или управление плеером.
-- Текущий статус: В ПРОЦЕССЕ; код и документация отправлены в отдельную ветку, ожидаются подтверждение CI и runtime-тест на Lampac.
+- Текущий статус: В ПРОЦЕССЕ; код и документация отправлены в отдельную ветку. CI run `50292914928` ещё выполняется; runtime-тест на Lampac не проводился.
