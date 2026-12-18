@@ -976,3 +976,52 @@ Git:
 
 Следующий шаг:
 Сверить private host 192.168.10.40 из уже имеющегося лога с внешним адресом Lampac, используемым приложением Lampa; при несовпадении исправить advertised host в конфигурации Lampac/reverse proxy.
+
+
+## 2026-12-18 — Исключение host mismatch и проверка native GET
+
+Цель:
+Уточнить предыдущую гипотезу после подтверждения пользователя, что Lampa изначально подключается к Lampac через 192.168.10.40.
+
+Выполнено:
+- Адресная гипотеза пересмотрена: пользователь подтвердил, что именно 192.168.10.40 является исходным адресом Lampac в Lampa. Признак private host в first_url не является ошибкой маршрутизации.
+- Повторно проверен Lampac Online plugin.js и lampa-source/src/utils/reguest.js из lampame/LampaC, commit 34aaa374323abfdd0e30bc6e4fad6df9a1ce799c.
+- getFileUrl(file, call) для метода call вызывает network.native(account(file.url), success, error, false, {headers:addHeaders()}).
+- network.native передаёт URL в общий go() request path. Для обычной платформы используется $.ajax, method по умолчанию GET, dataType по умолчанию json, crossDomain:true. Ошибка запроса вызывает callback, который передаёт call(false,{}).
+- Первичная загрузка Lampac Online plugin также использует network.silent с тем же общим request path; список серий уже успешно загружается. Значит общая сетевой механизм и базовый доступ к Lampac работают, но это не доказывает успешность именно GET /lite/mirage/video.
+- Проверен BaseController.ContentTo: JSON-строка, начинающаяся с {, получает application/json; charset=utf-8; в отсутствие StaticacheFeature возвращается обычный ContentResult. При ручном Staticache без совпавшего custom route middleware пропускает запрос к MVC, StaticacheFeature не создаётся.
+- Сверены сигнатура MirageTs.Video(long id_file, string token_movie, bool play, string ts=null), атрибуты HttpGet/Route, VideoTpl.ToJson и ответ JSON с url. В контракте явной ошибки не обнаружено.
+
+Фактические результаты:
+- Несовпадение advertised host и фактического адреса Lampac исключено на основании уточнения пользователя.
+- В клиентском исходнике LampaC 1.9.2 запрос выбранной серии — GET, ожидающий JSON; серверный ContentTo(VideoTpl.ToJson(...)) формирует JSON Content-Type. Контракт согласован.
+- Если запрос достигает action, video-request должен логироваться до локального IsRequestBlocked. Поэтому отсутствие записи указывает на то, что запрос не вошёл в action либо был обработан более ранним middleware/кешем/маршрутом; точная ветка пока не доказана.
+- Возможные ранние перехватчики, которые ещё требуется проверить по конфигурации и фактическому pipeline: Staticache custom route/cache hit, WAF или иной middleware, CORS/preflight при меж-origin запросе. Стандартный список серий работает, поэтому глобальная недоступность Lampac не подтверждается.
+
+Изменённые файлы:
+- PROJECT_STATUS.md
+- WORK_LOG.md
+
+Проверки:
+- Статический анализ клиентского getFileUrl, network.native, общего go()/$.ajax и addHeaders.
+- Статический анализ Lampac ContentTo и Staticache.Invoke.
+- Исходный код MirageTs не менялся; runtime и CI не запускались.
+
+Ограничения:
+- Проверен публичный LampaC commit и plugin version 1.9.2; совпадение установленного на Tizen plugin bundle не подтверждено.
+- Не проверена пользовательская конфигурация Staticache custom routes/WAF и точная origin-схема Tizen webview.
+- Не установлено, есть ли GET/OPTIONS на проводе при выборе серии.
+
+Принятые решения:
+- Исключить advertised-host mismatch; не менять listen.host/reverse proxy.
+- Не менять MirageTs playback/HLS/Playwright/cache до анализа раннего HTTP pipeline.
+- Продолжить проверку Staticache/WAF/CORS и сравнение с legacy Mirage controller, учитывая, что route и базовый контракт Video у legacy модуля совпадают.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — host mismatch исключён пользовательским подтверждением.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — статическая сверка GET/JSON контракта LampaC и MirageTs.
+- В ПРОЦЕССЕ — локализация раннего перехвата/отказа запроса до входа в Video action.
+- НЕ ПОДТВЕРЖДЕНО — точная runtime причина отсутствия video-request.
+
+Следующий шаг:
+Продолжить аудит middleware/pipeline Lampac и конфигурационных условий, способных завершить GET/OPTIONS до вызова action; не запрашивать повторно уже известный адрес Lampac.
