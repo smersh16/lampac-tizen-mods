@@ -6,7 +6,7 @@
 
 - Основной репозиторий: https://github.com/smersh16/lampac-tizen-mods
 - Рабочая ветка: `fix/miragets-diag-lifecycle` (от `fix/miragets-resource-mapping`).
-- Последний кодовый commit: `7b5e75fba018390249e80b03e6334554f7f5ffb1` (fallback-загрузка HLS-ресурсов и очистка состояния сессии). База feature branch: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`. Документационные commits: `925875d5d8a1f6b328e4303e01ae11d0bcfd96de`, `167e923a4e1120a68da9def02ebbc0aa604c6c5c`.
+- Последний кодовый commit: `13ec84d046e965c4ece7386112efd94604dbb2d8` (fallback-загрузка HLS-ресурсов и классификация opaque media). Предыдущие кодовые commits: `f92e967c6508070a368bf574b47d46628f540fe5`, `7b5e75fba018390249e80b03e6334554f7f5ffb1`. База feature branch: `f973c0433e5d031f0ac0c7b8cf2161a4413c8138`.
 - Исследовательский репозиторий: https://github.com/smersh16/br
 - Исследовательская ветка: `main`
 - Подтверждённый HEAD исследовательского репозитория: `b22ceb53a8553feb71b0dc04079e6eaeeddc4452`
@@ -89,3 +89,9 @@
 2. Если сборка успешна — развернуть эту сборку на Lampac.
 3. Проверить fallback для ранее проблемного сегмента: cache-fallback start → success → local-trans result=200.
 4. Отдельно проверить поведение при upstream 403/206 и отсутствие повторных запросов для одного resource ID.
+
+Дополнительная проверка:
+- В исходниках Playwright подтверждено, что APIRequestContext, связанный с BrowserContext, использует cookie storage этого контекста и proxy из BrowserContext либо глобальных настроек браузера. Lampac создаёт BrowserContext с `proxy_data`.
+- Opaque media response после fallback дополнительно классифицируется по сигнатуре TS/fMP4; для fMP4 media fragment восстанавливается тип `video/iso.segment` и признак сегмента.
+- CI run `50311100397` для кодового commit `13ec84d046e965c4ece7386112efd94604dbb2d8` запущен; этап Build every module выполняется.
+- Документационные commits: `925875d5d8a1f6b328e4303e01ae11d0bcfd96de`, `167e923a4e1120a68da9def02ebbc0aa604c6c5c`, `af7ef5e24b2e0b978e96f889484eaa1cd8737375`, `43b203312b5ff5b2af715359999d857f9e93c05b`.
