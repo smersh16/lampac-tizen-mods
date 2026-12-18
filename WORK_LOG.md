@@ -554,3 +554,49 @@ Git verification after the 2026-12-18 documentation update:
 
 Следующий шаг:
 Если требуется закрыть причинную атрибуцию, нужен runtime Initiator/call stack конкретного POST и сопоставление его с UI click dispatcher/другими callers `bJ`; повторный разбор WS handler не требуется.
+
+
+## 2026-12-18 — Трассировка audiochange, WS reconnect и альтернативных bJ callers
+
+Цель:
+Установить, может ли смена аудио через WebSocket косвенно привести к POST /bnsi/movies/{id}, и перечислить независимые источники вызова POST loader.
+
+Выполнено:
+- Повторно проверены HEAD и blob SHA исходника smersh16/br/source/app.9c1d61e2.js.
+- Прослежен eL(quality, audioId): изменение пары обновляет состояние, устанавливает callback ожидания WS config и вызывает eb для отправки state message.
+- Прослежен ey(): сброс/закрытие WS и повторная инициализация control channel; вызова bJ нет.
+- Проверен callback invalid segment: вызывает ey(), не POST loader.
+- Проверены player handlers audiochange, qualitychange, seeked, playing, pause, hlsterminated и invalid-segment: это WS state/telemetry/reconnect path; вызов bJ из этой цепочки не найден.
+- Повторно перечислены независимые bJ callers: выбор серии/эпизода, UI handlers translationMovieType/translationMovie/translationType1/episodeType2, одноразовое событие #player и interval refresh.
+- В interval refresh rb.time сохраняется в b9; после наступления времени, при !bM и допустимом счётчике bP, вызывается bJ(fileList.active.id, false, false). После успешного ответа счётчик сбрасывается и срок берётся из нового ответа.
+
+Изменённые файлы:
+- mods/MirageTs/DATAVEX_SPIKE.md — дополнена трассировка WS reconnect и перечень POST callers.
+- PROJECT_STATUS.md — отражено отсутствие прямого audiochange→POST пути и наличие независимого timer caller.
+- WORK_LOG.md — добавлена запись этапа.
+
+Проверки:
+- Исходный JS и проектные документы получены из актуальной ветки перед записью.
+- После обновления документы и итоговый HEAD должны быть перечитаны.
+- Сборка/тесты не запускались: производственный код не менялся.
+
+Фактические результаты:
+- audiochange → eL → eb/WebSocket и WS reconnect helper ey не вызывают bJ в изученном коде.
+- Независимый timer caller bJ(fileList.active.id, false, false) подтверждён.
+- Таймер является кандидатом на совпадение по времени, но конкретный сетевой запрос ему не приписан.
+
+Обнаруженные проблемы:
+- Не хватает runtime Initiator/Call Stack конкретного POST.
+- Точная семантика rb.time со стороны сервера не установлена.
+
+Принятые решения:
+- Считать WS audio state и backend file-config refresh отдельными механизмами.
+- Не менять MirageTs без согласования.
+- Не сохранять токены/session IDs/opaque values.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — статическая трассировка audiochange → WS/reconnect и обнаружение независимого timer POST caller.
+- В ПРОЦЕССЕ — runtime атрибуция конкретного POST.
+
+Следующий шаг:
+Нужен Call Stack/Initiator конкретного POST при переключении аудио; особенно важно отличить timer callback от UI selector/lifecycle caller. Не требуется повторять анализ WS handler.
