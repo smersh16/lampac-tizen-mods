@@ -24,6 +24,10 @@
 - Логи `episode-list` подтверждают шесть сформированных EpisodeDto и `method=call`; `rjson_arg=False` означает, что Lampac штатно отдаёт HTML. Наличие ключа `rjson` в query не означает JSON-режим. `EmptyResult` после записи тела через `ContentTpl` штатен.
 - Следовательно, текущая точка локализации — между клиентским нажатием и входом HTTP GET `/lite/mirage/video` в action. Причина пока не установлена; HLS/Playwright ещё не достигнуты по имеющимся логам.
 
+
+- Дополнительно прослежена клиентская цепочка Lampac 1.9.2: HTML .videos__item[data-json] разбирается через parseJsonDate; onEnter вызывает getFileUrl(item); для Tizen (не Apple) и method=call выполняется network.native(account(file.url)); ответ должен содержать url, после чего Lampa запускает плеер. MirageTs Video() формирует именно такой JSON через VideoTpl.ToJson("play", hls, ...). Контракт DTO и обработчика согласован.
+- Найдена более конкретная потенциальная проблема в адресации: Lampac CoreInit.Host(HttpContext) формирует абсолютные URL из Request.Host (либо listen.host / доверенного xhost), а не читает X-Forwarded-Host непосредственно. В логах MirageTs фактически сформированный URL начинается с приватного host 192.168.10.40. Если клиент Lampa обращается к Lampac через другой внешний hostname/HTTPS reverse proxy, EpisodeDto получает внутренний адрес, и запрос воспроизведения уходит не туда. Это сильная проверяемая гипотеза, но без конфигурации proxy/listen.host нельзя объявить доказанной.
+
 ## Текущая реализация и границы
 
 - MirageTs регистрирует HTTP routes через ASP.NET Core controller и наследует `BaseOnlineController<ModuleConf>`.
@@ -45,6 +49,6 @@
 
 ## Следующий шаг
 
-1. Не менять HLS/Playwright/cache logic до фиксации фактического HTTP-запроса.
-2. Для уже выполненного клика получить Network-запись или access log reverse proxy по `/lite/mirage/video` и `/lite/mirage/video.m3u8`: факт запроса, HTTP status, Initiator/источник и host/path; query values, cookie и токены скрыть.
-3. Если GET отсутствует в Network — исследовать клиентский обработчик/состояние Lampa Tizen. Если он есть в Network, но отсутствует в access log — проверить адрес/прокси/маршрутизацию. Если access log видит запрос, но action log отсутствует — проверять middleware/endpoint routing. Только после появления `video-request` продолжать Playwright/HLS диагностику.
+1. Сначала сверить адрес, по которому Lampa реально открывает Lampac, с приватным host 192.168.10.40, который уже зафиксирован в сформированных URL. Проверить listen.host и reverse-proxy Host forwarding; не менять playback/HLS логику.
+2. Если внешний адрес отличается, исправлять advertised host в конфигурации Lampac/reverse proxy так, чтобы CoreInit.Host(HttpContext) формировал доступный клиенту scheme/host.
+3. Только если advertised host совпадает с адресом клиента, переходить к следующему уровню: фактический HTTP request /lite/mirage/video и его маршрутизация.
