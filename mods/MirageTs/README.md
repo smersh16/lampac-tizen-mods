@@ -112,3 +112,13 @@ URI в HLS playlist, включая URI-атрибуты тегов, разре�
 - local-trans, local-ts, cache-wait, cache-seek — выдача локальных ресурсов и cache wait.
 
 Диагностика не выводит значения query string, токены, cookie, POST body, подписанные URL или полный upstream path. Для одного теста сохраните весь блок [Mirage] от index-request до ошибки, не только последние строки.
+
+
+## Диагностика входящего запроса Video
+
+При `debug: true` модуль пишет `[pipeline]` для `/lite/mirage/video*` на двух проходах Lampac `EventListener.Middleware`: `first-module` (до WAF) и `second-module` (после WAF, Authorization и Accsdb). Дополнительно `Response.OnCompleted` пишет итоговые HTTP status, Content-Type и Content-Length. В журнал попадают только имена query-параметров, endpoint и булевы признаки RequestInfo; значения query, token, cookie и URL не выводятся.
+
+Интерпретация:
+- Нет `first-module`: запрос не дошёл до первого module hook; проверить отправку запроса и Staticache, который расположен раньше.
+- Есть `first-module`, но нет `second-module`: обработка остановлена между hooks (ранний OverrideResponse, WAF, Authorization или Accsdb). Итоговый status помогает различить причины.
+- Есть оба hook, но нет `video-request`: проверить поздний OverrideResponse, RateLimiter и endpoint routing.
