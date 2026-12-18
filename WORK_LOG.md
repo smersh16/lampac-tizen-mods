@@ -1233,3 +1233,10 @@ Git:
 - Commit `88123361beb82cdc159212d4a14f87f55ca38054` оборачивает обработку APIResponse в `try/finally` и вызывает `DisposeAsync()` после чтения/проверки/сохранения тела. Это важно для больших 12–15 МБ сегментов: Playwright удерживает тела APIResponse в контексте до освобождения response.
 - README дополнен этим ограничением.
 - CI для commit `88123361beb82cdc159212d4a14f87f55ca38054` ещё не получен; runtime не выполнялся.
+
+### Исправление по результату первого CI
+
+- CI run `50311100397` завершился failure на сборке MirageTs: фактический тип параметров Playwright GET — `APIRequestContextOptions`, а не `APIRequestContextGetOptions` (CS0246, Controller.cs:642).
+- Сверка с generated interface Microsoft.Playwright подтвердила сигнатуру `IAPIRequestContext.GetAsync(string, APIRequestContextOptions?)`. Исправлено в commit `298ffea96c7f19e0c07b8a13165702fec0c6af93`.
+- Проверено по исходникам Microsoft.Playwright, что `IAPIResponse.DisposeAsync()` существует; освобождение response оставлено.
+- Новый CI run `50311488331` для исправленного commit поставлен в очередь. Успешная сборка пока не подтверждена.
