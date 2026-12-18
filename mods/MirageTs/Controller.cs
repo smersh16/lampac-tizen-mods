@@ -899,6 +899,28 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
     #endregion
 
+    static bool LooksLikeMediaPayload(byte[] data)
+    {
+        if (data == null || data.Length < 8)
+            return false;
+
+        int textLength = Math.Min(data.Length, 16);
+        string prefix = Encoding.UTF8.GetString(data, 0, textLength);
+        if (prefix.StartsWith("#EXTM3U", StringComparison.Ordinal))
+            return true;
+
+        // MPEG-TS uses 188-byte packets beginning with the sync byte 0x47.
+        if (data[0] == 0x47 ||
+            (data.Length > 188 && data[188] == 0x47) ||
+            (data.Length > 376 && data[376] == 0x47))
+            return true;
+
+        // ISO-BMFF initialization and media fragments.
+        string box = Encoding.ASCII.GetString(data, 4, 4);
+        return box == "ftyp" || box == "styp" || box == "moof" ||
+            box == "moov" || box == "mdat" || box == "sidx";
+    }
+
     #region goMovie
     async Task<string> goMovie(string uri, long id_file, bool uhd)
     {
@@ -1034,18 +1056,27 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         contentType.Contains("dash+xml", StringComparison.OrdinalIgnoreCase) ||
                         contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
                         contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+                    bool opaqueCandidate = Path.GetExtension(path).Length == 0 &&
+                        (string.IsNullOrEmpty(contentType) ||
+                         contentType.Contains("octet-stream", StringComparison.OrdinalIgnoreCase)) &&
+                        (response.Request.ResourceType == "xhr" ||
+                         response.Request.ResourceType == "fetch" ||
+                         response.Request.ResourceType == "media");
 
-                    if (init.debug && (mediaLike || response.Url.Contains("datavex")))
+                    if (init.debug && (mediaLike || opaqueCandidate || response.Url.Contains("datavex")))
                         Diag("network", $"GET {SafeEndpoint(response.Url)}; status={response.Status}; resource={response.Request.ResourceType}; content_type={contentType}");
 
-                    if (!mediaLike)
+                    if (!mediaLike && !opaqueCandidate)
+                        return;
+
+                    byte[] body = await response.BodyAsync().ConfigureAwait(false);
+                    if (!mediaLike && !LooksLikeMediaPayload(body))
                         return;
 
                     var resource = MirageResourceCache.Register(response.Url, contentType);
                     if (resource == null)
                         return;
 
-                    byte[] body = await response.BodyAsync().ConfigureAwait(false);
                     MirageResourceCache.Save(resource, body);
                     Diag("network-cache", $"saved; resource={resource.Id}; type={contentType}; bytes={body.Length}");
 
