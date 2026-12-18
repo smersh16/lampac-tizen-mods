@@ -26,18 +26,24 @@ public class ModInit : IModuleLoaded, IModuleOnline
         if (!path.StartsWith("/lite/mirage/video", StringComparison.OrdinalIgnoreCase))
             return true;
 
+        string traceId = context.TraceIdentifier;
+        var response = context.Response;
         var requestInfo = context.Features.Get<RequestModel>();
         string queryKeys = string.Join(",", context.Request.Query.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase));
         string endpoint = context.GetEndpoint()?.DisplayName ?? "none";
         string stage = first ? "first-module" : "second-module";
 
-        Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][{context.TraceIdentifier}][pipeline] stage={stage}; method={context.Request.Method}; path={path}; query_keys={queryKeys}; endpoint={endpoint}; local_ip={requestInfo?.IsLocalIp}; local_request={requestInfo?.IsLocalRequest}; anonymous={requestInfo?.IsAnonymousRequest}; user_present={requestInfo?.user != null}");
+        Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][{traceId}][pipeline] stage={stage}; method={context.Request.Method}; path={path}; query_keys={queryKeys}; endpoint={endpoint}; local_ip={requestInfo?.IsLocalIp}; local_request={requestInfo?.IsLocalRequest}; anonymous={requestInfo?.IsAnonymousRequest}; user_present={requestInfo?.user != null}");
 
         if (first)
         {
-            context.Response.OnCompleted(() =>
+            response.OnCompleted(() =>
             {
-                Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][{context.TraceIdentifier}][pipeline] response; status={context.Response.StatusCode}; content_type={context.Response.ContentType ?? "unset"}; content_length={context.Response.ContentLength?.ToString() ?? "unknown"}");
+                try
+                {
+                    Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][{traceId}][pipeline] response; status={response.StatusCode}; content_type={response.ContentType ?? "unset"}; content_length={response.ContentLength?.ToString() ?? "unknown"}");
+                }
+                catch { }
                 return Task.CompletedTask;
             });
         }
