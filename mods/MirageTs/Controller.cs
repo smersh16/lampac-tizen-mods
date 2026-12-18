@@ -669,6 +669,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
             else
                 valid = !responseType.Contains("text/html", StringComparison.OrdinalIgnoreCase);
 
+            if (valid && !IsPlaylist(resource) &&
+                LooksLikeMediaPayload(body, out bool detectedPlaylist, out string detectedType))
+            {
+                if (detectedPlaylist || detectedType == "video/iso.segment" || detectedType == "video/MP2T")
+                    resource.ContentType = detectedType;
+            }
+
             if (!valid)
             {
                 Diag("cache-fallback", $"failed; resource={resource.Id}; result=body_validation_failed; content_type={responseType}; bytes={body.Length}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
@@ -1510,6 +1517,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
                             await TryDownloadResource(resource, "body_read_failed", traceId).ConfigureAwait(false))
                         {
                             Interlocked.Increment(ref capturedResources);
+                            if (!playlist && IsPlaylist(resource))
+                                playlist = true;
+                            if (!segment && ((resource.ContentType ?? string.Empty).Contains("video/mp2t", StringComparison.OrdinalIgnoreCase) ||
+                                (resource.ContentType ?? string.Empty).Contains("video/iso.segment", StringComparison.OrdinalIgnoreCase)))
+                                segment = true;
                             PlayerDiag("network-cache", $"saved_by_fallback; resource={resource.Id}; type={resource.ContentType}; bytes={new FileInfo(resource.CachePath).Length}");
                             if (playlist)
                             {
@@ -1561,6 +1573,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         PlayerDiag("network-cache", $"ignored; reason=resource_registration_failed; endpoint={SafeEndpoint(response.Url)}; content_type={contentType}; bytes={body.Length}");
                         return;
                     }
+                    if (!string.IsNullOrWhiteSpace(contentType))
+                        resource.ContentType = contentType;
 
                     if (playlist)
                     {
