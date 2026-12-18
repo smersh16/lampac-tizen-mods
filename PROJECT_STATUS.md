@@ -189,3 +189,32 @@
 2. Если сборка успешна, развернуть ветку на Lampac.
 3. Проверить целевой сценарий: первоначальный fallback без контекста → seek → захват Origin/Referer соседнего ресурса того же upstream host → один retry → CDN HTTP 200 → сохранение целевого resource ID → cache-wait available → local-trans 200.
 4. Если контекст не появляется или CDN продолжает возвращать 403, использовать network-response-headers и header_source/forwarded_headers для локализации; значения заголовков не выводить.
+
+
+## Актуализация — 2026-12-18: stale player session после неудачной замены
+
+Подтверждённая причина:
+- В runtime-логе `lampac_logs-2.txt` запуск другого фильма очищал `MirageResourceCache`, но при неудаче нового Playwright запуска старый `curenthsl` оставался доступен.
+- Последующий запрос к предыдущему фильму повторно использовал старый HLS URL (`reusing cached player session`), хотя соответствующий resource ID уже отсутствовал в ResourceCache; результат — `local-trans 404 unknown_resource_id`.
+
+Изменения:
+- В `goMovie()` предыдущая cached player session инвалидируется до замены страницы и очистки ресурсов.
+- При timeout или исключении закрытая страница обнуляется, cached HLS сбрасывается, частично собранные ресурсы и fallback state очищаются.
+- Добавлена диагностика `player-session invalidated`.
+
+Проверка нового кода:
+- Кодовый commit: `6dc5a9c683f31729aac784b9b321f86de2485210`.
+- Push подтверждён; GitHub Actions для этого commit ещё требуется проверить.
+- Runtime-проверка исправления не выполнялась.
+
+Текущая диагностика CDN:
+- Первичные playlist/init/segments в `lampac_logs-2.txt` успешно отдавались с HTTP 200.
+- Fallback сегментов 17–21 с session Origin/Referer успешно завершался HTTP 200.
+- Fallback segment_index 22 с теми же заголовками получил HTTP 403; seek завершился локальным 404. Причина этого конкретного 403 не установлена.
+- Для других ресурсов обнаружен response-body lifecycle сбой; отдельный fallback timeout при том, что браузер позже получил 200.
+- Отдельные запуски id_file=890537 не получили master playlist из-за upstream 403; причина не установлена.
+
+Следующий шаг:
+1. Проверить CI commit `6dc5a9c683f31729aac784b9b321f86de2485210`.
+2. Выполнить runtime-сценарий A → неудачный запуск B → повтор A и убедиться, что старый HLS больше не переиспользуется после очистки ResourceCache.
+3. После этого отдельно исследовать CDN 403 и чтение response body; не менять уже подтверждённую матрицу Origin/Referer без новых доказательств.
