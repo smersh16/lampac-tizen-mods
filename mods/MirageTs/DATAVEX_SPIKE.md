@@ -735,3 +735,35 @@ Media fallback использует отдельный WebSocket-клиент. �
 - Сборка текущего HEAD проверена GitHub Actions run `50226206965` (#118): `success`.
 - End-to-end playback, seek, смена качества/аудио через MirageTs и обработка URL без расширения не проверялись.
 - Архитектурное изменение cache/resource mapping требует отдельного согласования до внесения кода.
+
+
+## 2026-12-18 — Реализация URL identity mapping в отдельной ветке
+
+**Ветка:** fix/miragets-resource-mapping, создана от test/kinogo-fun-datavex на HEAD d2bb1ae03030f3417e43923f6ea740c202dccf0d. Основная ветка не изменялась.
+
+**Изменения кода:**
+- Добавлен mods/MirageTs/ResourceCache.cs: in-memory map полного абсолютного upstream URI (с query string, без fragment) к SHA-256 resource ID; тело ресурса хранится в cache/mirage/{id}.bin. Исходные URI и query не включаются в локальный URL и диагностические сообщения.
+- goMovie захватывает HLS и media responses по Content-Type с fallback на расширение URL.
+- Для opaque URL без расширения добавлено распознавание HLS (#EXTM3U), MPEG-TS sync byte и ISO-BMFF box signatures; для opaque fragmented MP4 учитывается MIME video/mp4.
+- Первый manifest возвращается через локальный resource ID; больше нет фиксированного master.m3u8.
+- Trans и TsTrans принимают resource ID, а не basename.
+- HLS URI в строках плейлиста и URI-атрибутах тегов разрешаются относительно URL исходного playlist и переписываются на локальные resource endpoints.
+- Сохранена прежняя логика TS remux для поддерживаемого fMP4; encrypted/byterange fMP4 не отправляется в remux path и остаётся на byte-preserving endpoint.
+- Playwright route, POST /movies/{id}, browser context и AllPlay WebSocket не переписывались.
+
+**Проверки:**
+- GitHub Actions #132, commit 806b0edd679a3669f552f46bd2b59cf3243cbd20: success (сборка всех модулей).
+- После #132 внесены небольшие уточнения sniffing для opaque fragmented MP4 и порядка регистрации root manifest; их итоговая CI-проверка на момент этой записи ещё выполняется.
+- Ранее CI выявлял две ошибки в промежуточных commits: отсутствующий #endregion и удалённый при замене helper HeightOf. Обе исправлены; успешный #132 включает обе правки.
+- Проверен баланс #region/#endregion в актуальном Controller.cs: открытых/лишних директив нет.
+
+**Не проверено:**
+- End-to-end playback на реальном Tizen.
+- Перемотка/lazy segment capture после паузы Playwright.
+- Реальные ответы opaque URL в пользовательской сессии и соответствие их MIME sniffing.
+- HTTP 206 / Content-Range и HLS BYTERANGE: кеширование частичных upstream response не реализовано как сборка полного ресурса; не считать Range полностью поддержанным.
+- Переключение качества/аудио через локальные resource endpoints.
+
+**Статус:** ВЫПОЛНЕНО, НО НЕ ПОЛНОСТЬЮ ПРОВЕРЕНО — реализация resource mapping внесена в отдельную ветку; базовая CI-сборка прошла на 806b0edd, итоговая CI для последующих уточнений ожидает завершения. Runtime playback validation не выполнена.
+
+**Следующий шаг:** получить результат CI для актуального HEAD, затем runtime-тест на целевом Tizen: запуск, загрузка master/child playlists, последовательные сегменты, seek, audio/quality switch; отдельно проверить Range/byterange перед заявлением полной поддержки.
