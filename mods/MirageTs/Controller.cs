@@ -552,6 +552,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return Regex.IsMatch(Request.Headers["User-Agent"].ToString(), init.remux_ua, RegexOptions.IgnoreCase);
     }
 
+    static int HeightOf(string inf)
+    {
+        var m = Regex.Match(inf, @"RESOLUTION=\d+x(\d+)");
+        return m.Success ? int.Parse(m.Groups[1].Value) : 0;
+    }
+
     static bool IsPlaylist(MirageResourceCache.Resource resource)
     {
         string type = resource?.ContentType ?? string.Empty;
