@@ -34,22 +34,42 @@ internal static class MirageResourceCache
     static readonly ConcurrentDictionary<string, Resource> resources = new(StringComparer.Ordinal);
     static readonly object writeLock = new();
 
-    public static Resource Register(string url, string contentType = null)
+    static string ResourceId(string identity)
     {
+        using (var sha = SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(identity))).Replace("-", string.Empty).ToLowerInvariant();
+    }
+
+    static bool TryGetIdentity(string url, out string identity, out string id)
+    {
+        identity = null;
+        id = null;
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return null;
+            return false;
 
         var builder = new UriBuilder(uri) { Fragment = string.Empty };
-        string identity = builder.Uri.AbsoluteUri;
-        string id;
-        using (var sha = SHA256.Create())
-            id = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(identity))).Replace("-", string.Empty).ToLowerInvariant();
+        identity = builder.Uri.AbsoluteUri;
+        id = ResourceId(identity);
+        return true;
+    }
+
+    public static Resource Register(string url, string contentType = null)
+    {
+        if (!TryGetIdentity(url, out string identity, out string id))
+            return null;
 
         var resource = resources.GetOrAdd(id, _ => new Resource(id, identity, contentType));
         if (!string.IsNullOrWhiteSpace(contentType))
             resource.ContentType = contentType;
         return resource;
+    }
+
+    public static bool TryGetByUrl(string url, out Resource resource)
+    {
+        resource = null;
+        return TryGetIdentity(url, out _, out string id) &&
+            resources.TryGetValue(id, out resource);
     }
 
     public static bool TryGet(string id, out Resource resource)
