@@ -6,7 +6,7 @@
 
 - Основной репозиторий: https://github.com/smersh16/lampac-tizen-mods
 - Рабочая ветка: `fix/miragets-resource-mapping`
-- Последний кодовый commit: `77c587085f542d545e278d605d78cdec2d340d80` (добавлена трассировка middleware; CI #162 выполняется, результат компиляции пока не подтверждён).
+- Последний кодовый commit: `77c587085f542d545e278d605d78cdec2d340d80` (трассировка middleware; CI #162 success).
 - Исследовательский репозиторий: https://github.com/smersh16/br
 - Исследовательская ветка: `main`
 - Подтверждённый HEAD исследовательского репозитория: `b22ceb53a8553feb71b0dc04079e6eaeeddc4452`
@@ -44,17 +44,19 @@
 
 ## Статусы
 
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: commit `77c5870` с middleware-диагностикой; GitHub Actions #162 — success (Check JSON и Build every module).
+
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: исправление динамической компиляции ResourceCache.
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: сквозная диагностика; CI #150 success на HEAD `bfa4afc`.
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: статическая сверка базового контракта Lampac `BaseOnlineController` / `ContentTpl`, `EpisodeTpl` и клиентского обработчика `method=call`.
-- В ПРОЦЕССЕ: сквозная локализация запроса до MVC. В ModInit.cs добавлена диагностическая подписка на оба прохода EventListener.Middleware и финальный HTTP status/content type; кодовый commit 77c5870, CI #162 ещё выполняется.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: диагностический hook в ModInit.cs собран CI #162 success; ожидается runtime проверка на Lampac.
 - В ПРОЦЕССЕ: end-to-end проверка контракта Lampac → MirageTs → AllPlay → локальные HLS routes → Lampa/Tizen.
 - НЕ ВЫПОЛНЕНО: успешное воспроизведение на целевом Tizen.
 - НЕ ПОДТВЕРЖДЕНО: точная причина сообщения «Видео не найдено или повреждено».
 
 ## Следующий шаг
 
-1. Дождаться CI #162 для commit 77c5870; при успехе развернуть сборку на Lampac.
+1. Развернуть сборку с commit 77c5870 на Lampac.
 2. При debug: true воспроизвести один выбор серии и сопоставить [pipeline] stage=first-module, stage=second-module, response и video-request. Логирование выводит только query key names, признаки состояния RequestInfo и итоговый статус/Content-Type; значения токенов не выводятся.
 3. Интерпретация: нет first-module — запрос не дошёл до первого module hook (возможен Staticache cache hit либо запрос не отправлен/перехвачен раньше); есть только first-module — остановка между первым и вторым hook (WAF/Authorization/Accsdb/ранний OverrideResponse); есть оба hook, но нет video-request — поздний OverrideResponse/RateLimiter/маршрутизация. HTTP 429 после первого, но до второго укажет на WAF, после второго — на более поздний RateLimiter.
 4. Не менять HLS/Playwright/cache logic до установления, что Video() реально вызывается.
