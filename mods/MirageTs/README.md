@@ -69,3 +69,15 @@
 
 - Кеш сегментов и временные файлы: каталог **`cache/mirage/`** (периодически очищается логикой контроллера).
 - Лимит WAF для трансляций: префикс маршрута **`^/lite/mirage/trans/`** (см. `MirageController`).
+
+
+## Локальный кеш HLS-ресурсов
+
+В ветке fix/miragets-resource-mapping используется отображение полного upstream URI (включая query) на локальный SHA-256 resource ID. Внешние локальные маршруты имеют вид:
+
+- GET /lite/mirage/trans/{resourceId}
+- GET /lite/mirage/ts/{resourceId}
+
+URI в HLS playlist, включая URI-атрибуты тегов, разрешаются относительно исходного URL playlist и переписываются на локальные resource IDs. Оригинальные подписанные URI остаются только в памяти процесса; они не выводятся в диагностические сообщения.
+
+Поддержка полного upstream HTTP Range/Content-Range и HLS BYTERANGE пока не подтверждена; end-to-end playback необходимо проверить на целевом Tizen.
