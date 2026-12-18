@@ -876,3 +876,54 @@ Git:
 
 Следующий шаг:
 Установить актуальную сборку, выполнить один тест воспроизведения и исследовать полный блок `[Mirage]` по временной последовательности запросов.
+
+ 
+## 2026-12-18 — Локализация границы до входа в MirageTs.Video
+
+Цель:
+Уточнить значение отсутствующих событий video-request после подтверждения пользователя, что он нажимал на конкретную серию и запускал воспроизведение.
+
+Выполнено:
+- Пользователь подтвердил фактический выбор серии и запуск воспроизведения.
+- Повторно проверены mods/MirageTs/Controller.cs, mods/MirageTs/README.md, PROJECT_STATUS.md, WORK_LOG.md в ветке fix/miragets-resource-mapping.
+- Проверен Lampac EpisodeTpl.cs на commit b57c2df058fbcc5bc6b2284077a32b19f4ea2d2c: DTO содержит method, url, stream; передача аргументов MirageTs соответствует сигнатуре Append.
+- Проверен клиентский Lampac/Online/plugin.js репозитория lampame/LampaC, commit 34aaa374323abfdd0e30bc6e4fad6df9a1ce799c, версия плагина 1.9.2. Для выбранной серии с method=call вызывается getFileUrl, который отправляет network.native(account(file.url)); account() добавляет query-параметры аккаунта, не меняя путь. Для MirageTs первичный запрос должен идти на /lite/mirage/video. Поле stream/streamlink применяется к другим элементам playlist в зависимости от типа player; оно не является первичным URL выбранной серии в обычном сценарии.
+- Проверен контракт Lampac ContentTpl: при rjson_arg=False HTML Content-Type ожидаем; наличие query key rjson без значения true не включает JSON. EmptyResult штатен, так как ContentTpl пишет тело самостоятельно.
+- Проверен GitHub Actions push-run #152 для HEAD документации 5e751cc4c1b25c9db0c310d684566a5baed0bfcb: completed / success.
+
+Изменённые файлы:
+- PROJECT_STATUS.md
+- WORK_LOG.md
+
+Проверки:
+- Статический анализ сигнатуры EpisodeTpl.Append, сериализуемых полей EpisodeDto и вызова клиентского getFileUrl.
+- Проверен маршрут Video: /lite/mirage/video и /lite/mirage/video.m3u8 ведут в один action; диагностическая запись стоит первой строкой action до WAF.
+- Проверен Staticache middleware Lampac: manually: true без явно настроенного custom route пропускает запрос к следующему middleware, то есть сам по себе не объясняет отсутствие action log.
+- CI #152: success.
+
+Фактические результаты:
+- Пользовательский тест был выполнен, но присланный серверный фрагмент не содержит входа в Video.
+- На основании клиентского контракта выбранная серия должна инициировать GET по url (/lite/mirage/video).
+- Значение streamlink и HTML-ответ EpisodeTpl не являются подтверждённой причиной отсутствия video-request.
+- Отказ локализован только до границы action; точная причина не установлена. Нельзя пока обвинять HLS, Playwright, cache mapping или сегменты.
+
+Обнаруженные ограничения:
+- Проверенный клиентский исходник Lampac Online plugin имеет версию 1.9.2 и является публичным исходником репозитория lampame/LampaC; точное совпадение установленной у пользователя версии плагина на Tizen отдельно не подтверждено.
+- В текущем фрагменте нет reverse-proxy access log или клиентского Network/Initiator, поэтому нельзя установить, был ли GET создан клиентом, ушёл ли на ожидаемый host и дошёл ли до ASP.NET endpoint.
+
+Принятые решения:
+- Не менять Video, goMovie, Playwright, HLS resource cache, pause/seek или playlist mapping без доказательств.
+- Следующий артефакт — Network/access-log запись по /lite/mirage/video и /lite/mirage/video.m3u8 с method/status/Initiator, без query values, cookie и токенов.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — статическая сверка Lampac EpisodeTpl/client handler и подтверждение CI #152.
+- В ПРОЦЕССЕ — локализация отказа между Lampa Tizen и входом в MirageTs.Video.
+- НЕ ПОДТВЕРЖДЕНО — фактический HTTP GET после выбора серии и точная runtime причина.
+
+Git:
+- Ветка: fix/miragets-resource-mapping.
+- CI #152 для исходного документационного HEAD 5e751cc4c1b25c9db0c310d684566a5baed0bfcb: success.
+- Коммиты документации создаются последовательно; итоговый SHA будет проверен после записи.
+
+Следующий шаг:
+Получить клиентский Network trace или reverse-proxy access log для воспроизводимого сценария и сопоставить наличие/отсутствие GET /lite/mirage/video с серверной диагностикой.
