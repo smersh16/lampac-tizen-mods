@@ -30,6 +30,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static Timer timer;
     static (string hls, long id_file, string token_movie, int lastseek, DateTime lastreq) curenthsl = new();
     static object locker = new();
+    static readonly object seekLocker = new();
+    static DateTime lastSeekAt;
     static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackHeaders = new();
     static readonly ConcurrentDictionary<string, Lazy<Task<bool>>> resourceFallbackTasks = new();
 
@@ -128,6 +130,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     page.CloseAsync();
                     page = null;
                     curenthsl = default;
+                    lock (seekLocker) lastSeekAt = DateTime.MinValue;
 
                     MirageResourceCache.Clear();
                     resourceFallbackHeaders.Clear();
@@ -585,10 +588,10 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     #region cache helpers
-    static void RememberResourceRequestHeaders(string resourceId, IReadOnlyDictionary<string, string> source)
+    static int RememberResourceRequestHeaders(string resourceId, IReadOnlyDictionary<string, string> source)
     {
         if (string.IsNullOrEmpty(resourceId) || source == null)
-            return;
+            return 0;
 
         var safe = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string[] allowed = { "accept", "accept-language", "referer", "user-agent" };
@@ -598,6 +601,21 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
         if (safe.Count > 0)
             resourceFallbackHeaders[resourceId] = safe;
+        return safe.Count;
+    }
+
+    static bool TryReserveSeek(int seek, out bool retry)
+    {
+        lock (seekLocker)
+        {
+            retry = curenthsl.lastseek == seek;
+            if (retry && DateTime.UtcNow - lastSeekAt < TimeSpan.FromSeconds(8))
+                return false;
+
+            curenthsl.lastseek = seek;
+            lastSeekAt = DateTime.UtcNow;
+            return true;
+        }
     }
 
     async Task<bool> TryDownloadResource(MirageResourceCache.Resource resource, string reason, string traceId = null)
@@ -613,7 +631,15 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 () => DownloadResourceFallback(resource, reason, traceId),
                 LazyThreadSafetyMode.ExecutionAndPublication));
 
-        return await attempt.Value.ConfigureAwait(false);
+        bool success = await attempt.Value.ConfigureAwait(false);
+        if (!success)
+        {
+            // Remove only this completed failed task. A later request may have fresher
+            // browser headers and must be allowed to retry the upstream GET.
+            ((ICollection<KeyValuePair<string, Lazy<Task<bool>>>>)resourceFallbackTasks)
+                .Remove(new KeyValuePair<string, Lazy<Task<bool>>>(resource.Id, attempt));
+        }
+        return success;
     }
 
     async Task<bool> DownloadResourceFallback(MirageResourceCache.Resource resource, string reason, string traceId)
@@ -739,12 +765,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (indexSeg > 0)
             {
                 int seek = (indexSeg * 6) - 10;
-                bool shouldSeek = seek > 90 && curenthsl.lastseek != seek && page != null;
+                bool shouldSeek = seek > 90 && page != null && TryReserveSeek(seek, out bool retrySeek);
                 if (shouldSeek)
                 {
-                    curenthsl.lastseek = seek;
                     seekAttempts++;
-                    Diag("cache-seek", $"resource={resourceId}; decision=request; segment_index={indexSeg}; seek_seconds={seek}; attempt={seekAttempts}");
+                    Diag("cache-seek", $"resource={resourceId}; decision=request; segment_index={indexSeg}; seek_seconds={seek}; retry={retrySeek}; attempt={seekAttempts}");
                     try
                     {
                         await page.EvaluateAsync(@"() =>
@@ -757,7 +782,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     catch (Exception ex) { DiagException("cache-seek", ex); }
                 }
                 else if (seek > 90)
-                    Diag("cache-seek", $"resource={resourceId}; decision=skipped; segment_index={indexSeg}; seek_seconds={seek}; already_requested={curenthsl.lastseek == seek}; page_available={page != null}");
+                    Diag("cache-seek", $"resource={resourceId}; decision=skipped; segment_index={indexSeg}; seek_seconds={seek}; retry_cooldown_active={curenthsl.lastseek == seek}; page_available={page != null}");
                 await Task.Delay(4_000);
             }
             else await Task.Delay(1_000);
@@ -1285,6 +1310,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             MirageResourceCache.Clear();
             resourceFallbackHeaders.Clear();
             resourceFallbackTasks.Clear();
+            lock (seekLocker) lastSeekAt = DateTime.MinValue;
 
             page = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
             if (page == null) { PlayerDiag("player", "page creation failed"); return default; }
@@ -1295,6 +1321,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 try
                 {
+                    if (request.Method == "GET" &&
+                        MirageResourceCache.TryGetByUrl(request.Url, out var registeredResource))
+                    {
+                        int headerCount = RememberResourceRequestHeaders(registeredResource.Id, request.Headers);
+                        PlayerDiag("network-request-headers",
+                            $"resource={registeredResource.Id}; captured={headerCount > 0}; header_count={headerCount}");
+                    }
+
                     bool relevant = (request.Method == "POST" && request.Url.Contains("/movies/")) ||
                         request.Url.Contains("token_movie=") ||
                         request.Url.StartsWith("ws", StringComparison.OrdinalIgnoreCase) ||
