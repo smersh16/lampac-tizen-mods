@@ -927,3 +927,52 @@ Git:
 
 Следующий шаг:
 Получить клиентский Network trace или reverse-proxy access log для воспроизводимого сценария и сопоставить наличие/отсутствие GET /lite/mirage/video с серверной диагностикой.
+
+
+## 2026-12-18 — Повторный сквозной аудит Lampa → Lampac → MirageTs
+
+Цель:
+Провести статический анализ уже имеющихся исходников и логов без запроса новых материалов пользователя.
+
+Выполнено:
+- Повторно прочитан актуальный Controller.cs MirageTs, EpisodeTpl.cs и VideoTpl.cs Lampac, а также Lampac/Online/plugin.js (LampaC commit 34aaa...).
+- Проверен путь HTML: EpisodeTpl.ToBuilderHtml создаёт .videos__item с data-json; клиентский parseJsonDate читает JSON из data-json и сохраняет method/url/stream.
+- При выборе серии клиентский onEnter вызывает getFileUrl(item). Для Tizen не срабатывает Apple-only ветка; для method=call выполняется network.native(account(file.url)).
+- account() добавляет параметры авторизации/идентификации к URL, не меняя path.
+- Ответ MirageTs Video() в режиме play=false формируется через VideoTpl.ToJson("play", hls, ...), DTO содержит url, который ожидает Lampa getFileUrl; значит контракт method=call → JSON(url) согласован.
+- Проверены оба маршрута /lite/mirage/video и /lite/mirage/video.m3u8 на одном action Video; входная диагностика video-request находится первой инструкцией action, до IsRequestBlocked.
+- Проверена реализация CoreInit.Host(HttpContext) в Lampac: при отсутствии listen.host использует Request.Host; схема берётся из Request.Scheme или доверенного xscheme; функция напрямую не использует X-Forwarded-Host.
+- В пользовательском логе безопасно отображён фактический advertised host для URL серий: приватный адрес 192.168.10.40.
+
+Фактические результаты:
+- DTO EpisodeTpl, клиентский парсер и callback выбора серии статически согласованы. Ошибка в method=call, поле url, поле stream или формате JSON ответа Video не обнаружена.
+- Самый конкретный выявленный риск — абсолютные URL серий формируются на основе Request.Host. Если Tizen использует внешний hostname/HTTPS reverse proxy, а Lampac получает Host как 192.168.10.40, Lampa будет отправлять GET воспроизведения на приватный адрес и action на ожидаемом внешнем маршруте его не увидит.
+- Это согласуется с отсутствием video-request и уже имеющимся приватным host в first_url/first_stream. Но исходный адрес, открытый на Tizen, и конфигурация listen.host/reverse proxy неизвестны; поэтому причина остаётся гипотезой, не подтверждённым дефектом.
+- HLS capture, Playwright, cache mapping и сегменты не являются текущей границей отказа: выполнение ещё не подтверждено на входе Video.
+
+Изменённые файлы:
+- PROJECT_STATUS.md
+- WORK_LOG.md
+
+Проверки:
+- Статически сверены сигнатуры EpisodeTpl.Append, сериализация EpisodeDto, клиентский parseJsonDate/getFileUrl/onEnter, VideoTpl DTO и Controller.Video.
+- Дополнительно проверены настройки генерации host в Lampac CoreInit.Host.
+- Исходный код MirageTs не менялся; runtime/CI для этого анализа не запускались.
+
+Ограничения:
+- Неизвестно, открывает ли пользователь Lampa через http://192.168.10.40 либо через внешний hostname/reverse proxy.
+- Нет доступной конфигурации listen.host и reverse proxy; поэтому private-host finding нельзя считать подтверждённой причиной.
+- Установленная на Tizen версия Lampac plugin отдельно не подтверждена; проверен публичный исходник версии 1.9.2.
+
+Принятые решения:
+- Не менять HLS, Playwright, ResourceCache, pause/seek или DTO: несоответствий в статическом контракте не найдено.
+- Приоритетная проверка — соответствие сформированного advertised host адресу, который реально использует Lampa. Если отличается, корректировать конфигурацию Lampac/reverse proxy, а не Mirage playback logic.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — статическая сверка DTO, клиентского callback и Video response.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО — обнаружено использование Request.Host при генерации абсолютных ссылок.
+- В ПРОЦЕССЕ — подтверждение/исключение несоответствия private advertised host.
+- НЕ ПОДТВЕРЖДЕНО — точная runtime причина отсутствия video-request.
+
+Следующий шаг:
+Сверить private host 192.168.10.40 из уже имеющегося лога с внешним адресом Lampac, используемым приложением Lampa; при несовпадении исправить advertised host в конфигурации Lampac/reverse proxy.
