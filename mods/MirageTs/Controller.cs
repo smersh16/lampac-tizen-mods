@@ -103,6 +103,53 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return result;
     }
 
+    static bool IsAllPlayControlSocket(string value)
+    {
+        try
+        {
+            var uri = new Uri(value);
+            string path = uri.AbsolutePath.TrimEnd('/');
+            if (!path.Equals("/ws", StringComparison.OrdinalIgnoreCase)) return false;
+            var query = HttpUtility.ParseQueryString(uri.Query);
+            return !string.IsNullOrEmpty(query["sid"]) && query["v"] == "2.1" && !string.IsNullOrEmpty(query["t"]);
+        }
+        catch { return false; }
+    }
+
+    static string SafeWebSocketEndpoint(string value)
+    {
+        try
+        {
+            var uri = new Uri(value);
+            return $"{uri.Scheme}://{uri.Authority}{uri.AbsolutePath}";
+        }
+        catch { return "[websocket-endpoint-redacted]"; }
+    }
+
+    static string SafeAllPlayFrameSummary(IWebSocketFrame frame)
+    {
+        try
+        {
+            string payload = frame?.Text;
+            if (!string.IsNullOrEmpty(payload))
+            {
+                try
+                {
+                    var json = JObject.Parse(payload);
+                    string type = Regex.Replace(json.Value<string>("type") ?? "none", @"[^A-Za-z0-9_-]", string.Empty);
+                    if (type.Length > 40) type = type.Substring(0, 40);
+                    string keys = string.Join(",", json.Properties().Select(p => Regex.Replace(p.Name, @"[^A-Za-z0-9_-]", string.Empty)).Where(k => k.Length > 0).Take(20));
+                    var ttlToken = json["ttl"];
+                    string ttl = ttlToken != null && (ttlToken.Type == JTokenType.Integer || ttlToken.Type == JTokenType.Float) ? ttlToken.ToString() : "missing";
+                    return $"format=json; type={type}; keys={keys}; edge_hash_present={json["edge_hash"] != null}; playlist_hash_present={json["playlist_hash"] != null}; ttl_seconds={ttl}; chars={payload.Length}";
+                }
+                catch { return $"format=text; chars={payload.Length}"; }
+            }
+            return $"format=binary; bytes={frame?.Binary?.Length ?? 0}";
+        }
+        catch { return "format=unavailable"; }
+    }
+
     static bool IsDatavexPing(string value)
     {
         try
@@ -1685,7 +1732,33 @@ public class MirageController : BaseOnlineController<ModuleConf>
             };
             sessionPage.WebSocket += (_, socket) =>
             {
-                try { PlayerDiag("player-websocket", $"opened; endpoint={SafeEndpoint(socket.Url)}"); }
+                try
+                {
+                    bool controlChannel = IsAllPlayControlSocket(socket.Url);
+                    PlayerDiag("player-websocket", $"opened; endpoint={SafeWebSocketEndpoint(socket.Url)}; allplay_control_candidate={controlChannel}");
+                    if (!controlChannel) return;
+
+                    socket.FrameSent += (_, frame) =>
+                    {
+                        try { PlayerDiag("player-websocket-frame", $"direction=sent; {SafeAllPlayFrameSummary(frame)}"); }
+                        catch (Exception ex) { PlayerDiagException("player-websocket-frame", ex); }
+                    };
+                    socket.FrameReceived += (_, frame) =>
+                    {
+                        try { PlayerDiag("player-websocket-frame", $"direction=received; {SafeAllPlayFrameSummary(frame)}"); }
+                        catch (Exception ex) { PlayerDiagException("player-websocket-frame", ex); }
+                    };
+                    socket.SocketError += (_, error) =>
+                    {
+                        try { PlayerDiag("player-websocket", $"socket_error={SafeDiagnosticText(error)}"); }
+                        catch (Exception ex) { PlayerDiagException("player-websocket", ex); }
+                    };
+                    socket.Close += (_, closed) =>
+                    {
+                        try { PlayerDiag("player-websocket", $"closed; endpoint={SafeWebSocketEndpoint(closed.Url)}"); }
+                        catch (Exception ex) { PlayerDiagException("player-websocket", ex); }
+                    };
+                }
                 catch (Exception ex) { PlayerDiagException("player-websocket", ex); }
             };
 
