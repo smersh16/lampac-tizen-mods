@@ -737,7 +737,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         }
     }
 
-    async Task<bool> TryDownloadResource(MirageResourceCache.Resource resource, string reason, string traceId = null, IPage sourcePage = null)
+    async Task<bool> TryDownloadResource(MirageResourceCache.Resource resource, string reason, string traceId, IPage sourcePage)
     {
         if (resource == null)
             return false;
@@ -761,7 +761,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return success;
     }
 
-    async Task<bool> DownloadResourceFallback(MirageResourceCache.Resource resource, string reason, string traceId, IPage sourcePage = null)
+    async Task<bool> DownloadResourceFallback(MirageResourceCache.Resource resource, string reason, string traceId, IPage sourcePage)
     {
         var sw = Stopwatch.StartNew();
         try
@@ -769,12 +769,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (System.IO.File.Exists(resource.CachePath))
                 return true;
 
-            if (sourcePage != null && !ReferenceEquals(page, sourcePage))
+            if (sourcePage == null || !ReferenceEquals(page, sourcePage))
             {
-                Diag("cache-fallback", $"failed; resource={resource.Id}; reason=stale_player_session; trigger={reason}", traceId);
+                Diag("cache-fallback", $"failed; resource={resource.Id}; reason={(sourcePage == null ? "page_unavailable" : "stale_player_session")}; trigger={reason}", traceId);
                 return false;
             }
-            var currentPage = sourcePage ?? page;
+            var currentPage = sourcePage;
             if (currentPage == null)
             {
                 Diag("cache-fallback", $"failed; resource={resource.Id}; reason=page_unavailable; trigger={reason}", traceId);
@@ -862,6 +862,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             return null;
         }
 
+        IPage resourcePage = page;
         string path = resource.CachePath;
         string name = Path.GetFileName(new Uri(resource.Url).AbsolutePath);
         int.TryParse(Regex.Match(name, "seg-([0-9]+)").Groups[1].Value, out int indexSeg);
@@ -874,6 +875,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
         bool fallbackRetriedWithHeaders = false;
         while (!System.IO.File.Exists(path) && sw.Elapsed < timeout)
         {
+            if (!ReferenceEquals(page, resourcePage))
+            {
+                Diag("cache-wait", $"resource={resourceId}; result=stale_player_session; elapsed_ms={sw.ElapsedMilliseconds}");
+                return null;
+            }
             if (!fallbackAttempted)
             {
                 fallbackAttempted = true;
@@ -881,7 +887,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     await Task.Delay(TimeSpan.FromSeconds(1) - sw.Elapsed).ConfigureAwait(false);
 
                 fallbackStartedWithoutHeaders = !HasFallbackContext(resource);
-                if (await TryDownloadResource(resource, "cache_miss", CaptureTraceId()).ConfigureAwait(false))
+                if (await TryDownloadResource(resource, "cache_miss", CaptureTraceId(), resourcePage).ConfigureAwait(false))
                     break;
             }
 
@@ -892,21 +898,21 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 fallbackRetriedWithHeaders = true;
                 Diag("cache-fallback", $"retry; resource={resourceId}; trigger=headers_became_available");
-                if (await TryDownloadResource(resource, "headers_became_available", CaptureTraceId()).ConfigureAwait(false))
+                if (await TryDownloadResource(resource, "headers_became_available", CaptureTraceId(), resourcePage).ConfigureAwait(false))
                     break;
             }
 
             if (resourceSeekPositions.TryGetValue(resourceId, out int seek))
             {
                 bool retrySeek = false;
-                bool shouldSeek = seek > 0 && page != null && TryReserveSeek(seek, out retrySeek);
+                bool shouldSeek = seek > 0 && resourcePage != null && ReferenceEquals(page, resourcePage) && TryReserveSeek(seek, out retrySeek);
                 if (shouldSeek)
                 {
                     seekAttempts++;
                     Diag("cache-seek", $"resource={resourceId}; decision=request; segment_index={indexSeg}; seek_seconds={seek}; timing_source=extinf; retry={retrySeek}; attempt={seekAttempts}");
                     try
                     {
-                        await page.EvaluateAsync(@"() =>
+                        await resourcePage.EvaluateAsync(@"() =>
                             document.getElementById('player').contentWindow.postMessage(
                               JSON.stringify({ api: ""seek"", value: " + seek + @" }),
                               ""*""
