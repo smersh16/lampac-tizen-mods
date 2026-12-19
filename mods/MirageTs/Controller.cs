@@ -392,6 +392,63 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return $"data_fields={fields}; url_field_candidates={candidates}";
     }
 
+    static bool TryNormalizeKinogoPageUrl(string value, out string normalized)
+    {
+        normalized = null;
+        if (string.IsNullOrWhiteSpace(value) || !Uri.TryCreate(value, UriKind.Absolute, out var uri))
+            return false;
+
+        if (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)
+            return false;
+
+        bool kinogoHost = uri.Host.Equals("kinogo-fun.tv", StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.EndsWith(".kinogo-fun.tv", StringComparison.OrdinalIgnoreCase);
+        if (!kinogoHost || !Path.GetExtension(uri.AbsolutePath).Equals(".html", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var builder = new UriBuilder(uri)
+        {
+            Scheme = Uri.UriSchemeHttps,
+            Port = -1,
+            Fragment = string.Empty
+        };
+        normalized = builder.Uri.AbsoluteUri;
+        return true;
+    }
+
+    static string FindKinogoPageUrl(JToken root)
+    {
+        if (root == null) return null;
+
+        foreach (var value in root.DescendantsAndSelf().OfType<JValue>())
+        {
+            if (value.Type == JTokenType.String &&
+                TryNormalizeKinogoPageUrl(value.Value<string>(), out string absolute))
+                return absolute;
+        }
+
+        foreach (var property in root.DescendantsAndSelf().OfType<JProperty>())
+        {
+            if (property.Value.Type != JTokenType.String ||
+                !Regex.IsMatch(property.Name, @"url|link|page|slug|href", RegexOptions.IgnoreCase))
+                continue;
+
+            string value = property.Value.Value<string>()?.Trim();
+            if (string.IsNullOrEmpty(value)) continue;
+
+            string candidate = value.StartsWith("//", StringComparison.Ordinal)
+                ? "https:" + value
+                : value.StartsWith("/", StringComparison.Ordinal) || !Uri.IsWellFormedUriString(value, UriKind.Absolute)
+                    ? new Uri(new Uri("https://kinogo-fun.tv/"), value).AbsoluteUri
+                    : value;
+
+            if (TryNormalizeKinogoPageUrl(candidate, out string normalized))
+                return normalized;
+        }
+
+        return null;
+    }
+
     // качество (2160 или нет), с которым открыт текущий плеер; hls текущего плеера в режиме fMP4; имя init-сегмента
     static bool curentUhd;
     static bool tsFmp4;
@@ -480,7 +537,10 @@ public class MirageController : BaseOnlineController<ModuleConf>
     
             JToken data = result.data;
             string tokenMovie = data["token_movie"] != null ? data.Value<string>("token_movie") : null;
-            Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}; {SafeSecretValueSummary("token_movie", tokenMovie)}; {SafePostSecretSummary(data.ToString(Formatting.None))}; {SafeDataFieldSummary(data)}");
+            string sourcePageUrl = FindKinogoPageUrl(data);
+            if (!string.IsNullOrEmpty(tokenMovie) && !string.IsNullOrEmpty(sourcePageUrl))
+                hybridCache.Set($"mirage:source-page:{tokenMovie}", sourcePageUrl, cacheTime(40));
+            Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}; source_page_present={!string.IsNullOrEmpty(sourcePageUrl)}; source_page_endpoint={SafeEndpoint(sourcePageUrl)}; {SafeSecretValueSummary("token_movie", tokenMovie)}; {SafePostSecretSummary(data.ToString(Formatting.None))}; {SafeDataFieldSummary(data)}");
             indexStage = "iframe";
             var iframeTimer = Stopwatch.StartNew();
             var frame = await iframe(tokenMovie);
@@ -868,7 +928,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
             else
             {
                 Diag("video", "starting Playwright player");
-                hls = await goMovie($"{init.linkhost}/?token_movie={token_movie}", id_file, uhd, traceId, movieRouteTest);
+                if (!hybridCache.TryGetValue($"mirage:source-page:{token_movie}", out string sourcePageUrl) ||
+                    !TryNormalizeKinogoPageUrl(sourcePageUrl, out sourcePageUrl))
+                {
+                    Diag("video", "failed: Kinogo source page URL is missing from metadata cache");
+                    return OnError();
+                }
+                hls = await goMovie(sourcePageUrl, id_file, uhd, traceId, movieRouteTest);
                 if (hls == null) { Diag("video", "failed: player did not capture HLS"); return OnError(); }
                 Diag("video", "player returned HLS");
 
@@ -1792,7 +1858,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     #region goMovie
-    async Task<string> goMovie(string uri, long id_file, bool uhd, string traceId, string movieRouteTest)
+    async Task<string> goMovie(string sourcePageUrl, long id_file, bool uhd, string traceId, string movieRouteTest)
     {
         void PlayerDiag(string stage, string message) => Diag(stage, message, traceId);
         void PlayerDiagException(string stage, Exception ex) => DiagException(stage, ex, traceId);
@@ -1800,7 +1866,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         var movieStarted = Stopwatch.StartNew();
         PlaywrightBrowser browser = null;
         IPage sessionPage = null;
-        PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; movie_route_test={(movieRouteTest.Length > 0 ? movieRouteTest : "disabled")}; endpoint={SafeEndpoint(uri)}");
+        PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; movie_route_test={(movieRouteTest.Length > 0 ? movieRouteTest : "disabled")}; source_page={SafeEndpoint(sourcePageUrl)}");
         try
         {
             // Replacing the Playwright page invalidates every resource ID from the previous
@@ -1990,14 +2056,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (init.debug && (route.Request.Url.Contains("datavex") || route.Request.Url.Contains("kinogo-fun") || route.Request.Url.Contains("/movies/")))
                         PlayerDiag("route", $"{route.Request.Method} {SafeEndpoint(route.Request.Url)} resource={route.Request.ResourceType}");
 
-                    if (route.Request.Url.Contains("kinogo-fun.tv"))
-                    {
-                        await route.FulfillAsync(new RouteFulfillOptions
-                        {
-                            Body = PlaywrightBase.IframeHtml(uri + "&autoplay")
-                        });
-                    }
-                    else if (route.Request.Url.Contains("/?token_movie="))
+                    if (route.Request.Url.Contains("/?token_movie="))
                     {
                         var fetchHeaders = route.Request.Headers;
                         fetchHeaders.TryAdd("accept-encoding", "gzip, deflate, br, zstd");
@@ -2336,8 +2395,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 }
             };
 
-            PlayerDiag("player-navigation", "goto_requested; endpoint=https://kinogo-fun.tv/");
-            PlaywrightBase.GotoAsync(sessionPage, "https://kinogo-fun.tv/");
+            PlayerDiag("player-navigation", $"goto_requested; endpoint={SafeEndpoint(sourcePageUrl)}");
+            PlaywrightBase.GotoAsync(sessionPage, sourcePageUrl);
 
             try { await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
             catch (TimeoutException)
