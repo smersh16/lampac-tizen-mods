@@ -9,7 +9,7 @@
 - Ветка: fix/miragets-diag-lifecycle.
 - Последний кодовый commit: fca43fc377c299519e63c4d526e40f2809176f6d.
 - Документация MirageTs синхронизирована с EXTINF seek, lifecycle cleanup, ping и fingerprint diagnostics.
-- Последний документальный commit WORK_LOG: 295ddecaf7661023ff7b6f72d7d56bce78ab55ff; README commit: 47157224b0f139a8e39ce1786eb0f5295c530d65; PROJECT_STATUS обновляется этой записью.
+- Последний документальный commit WORK_LOG: a5541e3b2ee13bd0049ed01f232f4c894feedd4b; README commit: 47157224b0f139a8e39ce1786eb0f5295c530d65; PROJECT_STATUS обновляется этой записью.
 
 ### Выполненные изменения
 - PlaywrightBrowser сохраняется как владелец активной player page; закрытие BrowserContext через Dispose добавлено при замене, ошибках и cleanup.
@@ -32,7 +32,7 @@
 - Commits 97d1ebb475674c8852e6d916c0a2bd490809bff5 и 9276ccbc15baa851235ba3f3b8da84db9c724f1d привязали cache wait/fallback/seek к странице исходной сессии; Actions #263/#264 завершились success.
 - Commit 6ca9eee321fdc8cd69b453756a94bcac83d4cc69 добавил безопасную диагностику sent/received frames AllPlay control WebSocket; Actions #268 завершился success.
 - Commit b0f9a8178b2df5c8febd42add0e8982697c9c6bb обновляет idle timestamp при сетевых запросах и WS frames, а также безопасно фиксирует сводку POST /events без секретов; Actions #271 завершился success.
-- Последний commit fca43fc377c299519e63c4d526e40f2809176f6d добавил network-preflight диагностику OPTIONS для userplay.live .m4s и X-VD в allowlist 403 response headers; Actions #275 на момент записи ещё выполняется.
+- Последний commit fca43fc377c299519e63c4d526e40f2809176f6d добавил network-preflight диагностику OPTIONS для userplay.live .m4s и X-VD в allowlist 403 response headers; Actions #275 завершился success: Build every module = Build succeeded, 0 Error(s).
 - Actions #251–#253 относятся к предыдущим SHA до последнего исправления fingerprint-литерала.
 - CI workflow подтверждает компиляцию с checkout lampac-nextgen/lampac, но не runtime playback.
 
@@ -48,7 +48,8 @@
 - ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: изменения Controller.cs и README опубликованы.
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: CI #255 success для кода 5a7e3292.
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: CI #255/#256 success для кода 5a7e3292; #257 success для fcef8f8; #260 success для 4c81083; #263/#264 success для 97d1ebb/9276ccb; #268 success для 6ca9eee3; #271 success для b0f9a817.
-- В ПРОЦЕССЕ: CI для последнего кода fca43fc и связанных документационных commits.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: CI #275 success для последнего кода fca43fc; последующие изменения только документационные.
+- В ПРОЦЕССЕ: CI для последних документационных commits.
 - НЕ ПРОВЕРЕНО: runtime cleanup, ping, fingerprint, CDN 403.
 - НЕ ПОДТВЕРЖДЕНО: связь ping с длительной паузой или CDN 403.
 
