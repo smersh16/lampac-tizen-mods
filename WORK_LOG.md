@@ -2108,3 +2108,12 @@ Git:
 - Code commit: da085b9269463ee6a1f272569f2c22fc86942027 — CI ожидает запуска/завершения на момент записи.
 - README commit: f772f4d6fdfde32a1e6055e4fbee5708fd67ac79.
 - Предыдущий code commit 0317da606d2f66aa08e9d54977ee3a7ac70516e6 прошёл CI #285 success.
+
+
+## CI update — 2026-12-19
+
+- GitHub Actions #291 завершился success на code commit da085b9269463ee6a1f272569f2c22fc86942027; Build every module = success.
+- GitHub Actions #289 завершился success на code commit 079f34cb9c62ffab42bd43d5e64ce5b7b720e4a1; Build every module = success.
+- GitHub Actions #285 завершился success на code commit 0317da606d2f66aa08e9d54977ee3a7ac70516e6; Build every module = success.
+- После da085b92 кодовые изменения не вносились; последующие изменения только документационные.
+- Runtime не выполнялся. CI подтверждает компиляцию, но не подтверждает, что CDN 403 устранён.
