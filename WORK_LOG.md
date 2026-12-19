@@ -2660,3 +2660,53 @@ Git и CI:
 
 Коммит: `e48d698adc6fe49f3a85c273a33c52735b4a4fcc`.
 Следующий шаг: дождаться успешной сборки; затем runtime log с Mirage debug и проверить `data_fields` / `url_field_candidates`.
+
+
+## 2026-12-19 — Возврат реальной страницы Kinogo в player flow Mirage
+
+Цель:
+Убрать искусственную подмену страницы Kinogo и запускать Aport через реальный iframe, который Kinogo публикует в HTML страницы фильма.
+
+Выполнено:
+- В `Controller.cs` добавлен поиск абсолютного или относительного URL страницы Kinogo в metadata `data`; принимается только HTTP(S) URL на `kinogo-fun.tv`/поддомене с путём `.html`, нормализуется на HTTPS.
+- Найденный URL сохраняется в hybrid cache по `token_movie`.
+- `Video()` получает сохранённый source page URL и передаёт его в Playwright.
+- Удалена подмена любого запроса к `kinogo-fun.tv` синтетическим `IframeHtml`; браузер открывает реальную страницу фильма.
+- Aport iframe GET продолжает проходить через существующий route handler, который добавляет bootstrap localStorage к полученному HTML.
+
+Изменённые файлы:
+- `mods/MirageTs/Controller.cs`.
+
+Команды и проверки:
+- GitHub branch ref перед изменением: `e1c60d8b002e5504278c88d7b6a0d4a6f523fdb9`.
+- Controller исходный blob: `1c8771ab62bc9f2e74fa63289746d6c919a23abb`.
+- Коммиты: `aa5550b4e36728899ed40c7db21e414969e2039a` (основное изменение), `fee7f383d0ccae404285dd5b2189309993ea5014` (защита обхода JToken и ошибок URI).
+- GitHub Actions run `50510756894` для конечного code commit: compile job `in_progress` на момент записи.
+- Сверен diff commit; изменения ограничены `Controller.cs`.
+
+Фактические результаты:
+- Код теперь не подставляет `init.linkhost/?token_movie=...` вместо реального iframe URL Kinogo.
+- Статический путь требует наличия URL Kinogo в metadata cache.
+- HAR подтверждает, что реальная страница Kinogo — источник Aport iframe URL с двумя токенами.
+- Runtime наличие URL в metadata API и end-to-end playback ещё не подтверждены.
+
+Обнаруженные проблемы:
+- В HAR отсутствует ответ API Lampac metadata, поэтому пока неизвестно, содержит ли `result.data` URL/slug Kinogo.
+- Если metadata не содержит подходящий URL, новый player flow завершится безопасной ошибкой; slug из title/ID автоматически не генерируется.
+
+Принятые решения:
+- Не подделывать Kinogo URL из названия, ID или `orid`.
+- Не менять upstream `smersh16/lampac`.
+- Не развёртывать до успешного CI.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: кодовая правка опубликована.
+- В ПРОЦЕССЕ: CI.
+- ЗАПЛАНИРОВАНО: runtime-проверка metadata source URL и цепочки Kinogo HTML → Aport iframe → /movies → manifest.
+
+Коммит:
+- Код: `fee7f383d0ccae404285dd5b2189309993ea5014`.
+- Документация: будет зафиксирована следующим commit.
+
+Следующий шаг:
+- Дождаться CI; при success выполнить runtime-проверку. Если source_page_present=false, не считать исправление рабочим и установить поддерживаемый источник URL Kinogo.
