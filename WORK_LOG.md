@@ -1972,3 +1972,31 @@ Git:
 - README дополнен этим контрактом: 898d57f5604ee6004351984d19c23ad62b9f3076.
 - Actions #260 (4c81083), #262 (d6b66bd) и #263 (97d1ebb) на момент записи ещё не завершились; изменения 9276cc и README также ожидают собственного CI. Успешный #257 не подтверждает эти последующие изменения.
 - Runtime-тест cache wait при одновременной замене player session пока не выполнялся.
+
+
+## Дополнение — AllPlay control WebSocket frames и разделение каналов
+
+Исследование:
+- Повторно проверен существующий mods/MirageTs/DATAVEX_SPIKE.md. В сохранённом AllPlay bundle подтверждено: WebSocket /ws/ с параметрами sid/v=2.1/t — control-plane канал; входящий config_update с edge_hash обновляет edge_hash, опционально playlist_hash и TTL. Клиент использует эти значения для авторизации HLS-запросов. Это не media-byte transport.
+- В том же bundle POST /events — очередь аналитических player events, отправляемая sendBeacon/fetch keepalive; payload содержит buffered events, loadId, client IDs и env. Переданный пользователем POST /events с event_type play/pause согласуется с этим назначением. /events не является подтверждённым источником обновления HLS token.
+- GET api.datavex.ws/ping/ — другой endpoint и другой hostname, чем AllPlay aport-as.allarknow.online/ws/ и /events. Эти каналы не объединяются в один heartbeat без дополнительного доказательства. Точная принадлежность ping к активному player flow остаётся предметом runtime capture.
+- В Playwright .NET v1.65.2 проверен контракт IWebSocket: доступны FrameSent, FrameReceived, SocketError и Close; IWebSocketFrame предоставляет Text/Binary.
+
+Изменения:
+- Добавлены обработчики AllPlay control WebSocket frames для URL с path /ws/ и query-ключами sid, v=2.1, t.
+- Логируются направление, JSON type, имена полей, edge_hash_present, playlist_hash_present и числовой ttl; значения hash/token и raw frame не выводятся.
+- Логируются socket error и close; endpoint в логах содержит scheme/authority/path, но не query.
+- README документирует player-websocket-frame.
+- Code commit: 6ca9eee321fdc8cd69b453756a94bcac83d4cc69.
+- README commit: a0e9527ae9a714dbf40cb7d8f60fdc1f24531143.
+
+Проверки:
+- GitHub Actions #263 success для 97d1ebb4 и #264 success для 9276ccbc: подтверждена компиляция strict cache wait/fallback ownership.
+- CI для 6ca9eee3 и последующего README commit ещё не завершён на момент записи.
+- Статический анализ DATAVEX_SPIKE.md и официальный API source Playwright .NET v1.65.2; runtime WS frames пока не получены.
+
+Выводы и ограничения:
+- /events — аналитическая телеметрия в исследованном AllPlay bundle; предоставленный payload с play/pause это подтверждает для наблюдавшегося запроса.
+- /ws/ — control channel для обновления auxiliary edge/playlist auth state в исследованном AllPlay bundle. Реальные config_update frames в текущей Mirage player session ещё не наблюдались.
+- api.datavex.ws/ping/ нельзя отождествлять с AllPlay control WebSocket; его необходимость и роль не установлены.
+- Связь конкретного Kinogo-fun iframe с сохранённым AllPlay bundle должна быть подтверждена фактическим runtime WS URL/script Initiator.
