@@ -28,19 +28,27 @@
 ### Проверки и фактический статус
 - GitHub Actions #298 для commit 12a8aee2 завершился failure: CS8076/CS8361 в двух interpolated strings; ошибка исправлена в commit 48759e79.
 - GitHub Actions #302 завершился success на commit 48759e7923f89acbfcd0f70bc449b19f742d5266; Build every module — success. Компиляция всех модулей подтверждена.
-- Поэтому компиляция актуального кода пока НЕ ПОДТВЕРЖДЕНА.
-- Runtime A/B/C ещё не запускался.
+- Компиляция подтверждена GitHub Actions #302: Build every module — success для исправленного code commit 48759e79.
+- По lampac_logs-8.txt подтверждено развёртывание commit beb659e19f1ea5f19f6966eaee42e0c00044e011. Однако во всех четырёх video-request movie_route_test=disabled; контролируемые режимы A/B/C фактически НЕ запускались.
 - Точная причина CDN 403 не установлена.
 
 ### Следующий шаг
-1. Дождаться результата Actions #298.
-2. При success развернуть сборку на сервере.
-3. Выполнить три отдельные попытки с одинаковыми id_file и token_movie:
-   - movie_route_test=A
-   - movie_route_test=B
-   - movie_route_test=C
-4. Сопоставить route-movie, network-movie-response, AllPlay control WebSocket frames, manifest status и последующие media responses.
-5. Не присылать полные URL, token_movie, Borth или другие секретные значения.
+1. При debug=true выполнить три отдельных запроса /lite/mirage/video с одинаковыми id_file=890537 и token_movie, добавив movie_route_test=A, затем B, затем C.
+2. Проверить, что query_keys включает movie_route_test и route-movie пишет test_mode=A/B/C соответственно; иначе режим не включился.
+3. Сопоставить /movies response shape, AllPlay control WebSocket и manifest status.
+4. Не присылать полные URL, token_movie, Borth или другие секретные значения.
+
+## Runtime update — lampac_logs-8.txt
+
+- Сервер загрузил MirageTs из fix/miragets-diag-lifecycle, commit beb659e19f1ea5f19f6966eaee42e0c00044e011.
+- Во всех четырёх попытках movie_route_test=disabled; тест A/B/C не выполнен.
+- Все четыре /movies вызова переписали source_path_id=890602 на target_path_id=890537 (три раза) или 890547 (один раз).
+- Borth присутствует на исходящем /movies request, длина 153; ответ HTTP 200, response headers Borth и pn присутствуют.
+- JSON /movies по-прежнему не содержит pnr/pnk/pnw/pnc; AllPlay control WebSocket отсутствует.
+- Manifest-запросы получают 403; POST fetch к aport-as получает X-VD=token_decrypt при наличии Origin, Referer, Accepts-Controls и Authorizations.
+- Вывод: Borth отсутствует — гипотеза исключена для этих запросов. Причина token_decrypt не установлена. Поскольку тестовые режимы отключены, влияние ID rewrite и Route.FetchAsync не разделено.
+- Следующий шаг: выполнить реальные A/B/C с одинаковыми id_file=890537 и token_movie; проверить активацию по movie_route_test в query_keys и test_mode в route-movie.
+- WORK_LOG запись: commit 8feadfa23fbe79b4625b10c3451e41d57241f61b.
 
 ## Актуальное обновление — сквозной аудит CDN 403 и AllPlay/Lampac
 
