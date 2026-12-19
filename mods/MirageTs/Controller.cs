@@ -150,13 +150,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
         catch { return "format=unavailable"; }
     }
 
-    static bool IsUserplayM4s(string value)
+    static bool IsUserplayHlsResource(string value)
     {
         try
         {
             var uri = new Uri(value);
+            string extension = Path.GetExtension(uri.AbsolutePath);
             return uri.Host.EndsWith(".userplay.live", StringComparison.OrdinalIgnoreCase) &&
-                uri.AbsolutePath.EndsWith(".m4s", StringComparison.OrdinalIgnoreCase);
+                new[] { ".m3u8", ".m4s", ".mp4" }.Contains(extension, StringComparer.OrdinalIgnoreCase);
         }
         catch { return false; }
     }
@@ -1936,7 +1937,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 try
                 {
                     if (!ReferenceEquals(page, sessionPage)) return;
-                    if (response.Request.Method == "OPTIONS" && IsUserplayM4s(response.Url))
+                    if (response.Request.Method == "OPTIONS" && IsUserplayHlsResource(response.Url))
                     {
                         var preflightRequest = response.Request.Headers;
                         var preflightResponse = response.Headers;
