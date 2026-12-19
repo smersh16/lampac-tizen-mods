@@ -583,3 +583,66 @@ Git:
 - Никаких других файлов в `smersh16/lampac` этим revert не менялось.
 
 Текущее решение: `smersh16/lampac` не изменять. Любые дальнейшие изменения UA обсуждать только в разрешённом пользователем репозитории/слое Mirage.
+
+
+## Актуальный статус расследования Mirage — 2026-12-19 (HAR Kinogo)
+
+### Последний подтверждённый baseline Kinogo
+
+Источник: `smersh16/br/main/mirage/3kinogo-fun_clean.har`, blob SHA `25ade23cb728860255e53a31bb595753b277d598`, 178 entries.
+
+Пять успешных POST `/bnsi/movies/{id}`:
+- 890602 — S1E8 LostFilm WEB-DL, HTTP 200.
+- 890537 — S1E1 LostFilm WEB-DL, HTTP 200.
+- 890547 — S1E2 LostFilm WEB-DL, HTTP 200.
+- 890164 — S1E2 HDrezka Studio WEB-DL, HTTP 200.
+- 890316 — S1E8 HDrezka Studio WEB-DL, HTTP 200.
+
+Во всех пяти ответах присутствуют одинаковые корневые JSON keys, включая `hlsSource`, `pnr`, `pnk`, `pnw`, `pnc`. Все пять сопоставленных master playlists — HTTP 200. Media playlists HTTP 200 явно установлены для четырёх вариантов (890537, 890547, 890164, 890316); для 890602 отдельный media playlist не подтверждён. Media segments `.m4s`/`.mp4` и фактическое декодирование не подтверждены.
+
+Первый POST содержит form field names `audio` и `subtitle`; в следующих четырёх они отсутствуют. Значения полей/токенов в документации не сохранять.
+
+### Вывод
+
+Kinogo baseline подтверждает успешную обработку разных сочетаний эпизода и озвучки и поддерживает корректность ID mapping из `fileList`. Это не доказывает, что запрос MirageTs через `Route.FetchAsync` эквивалентен браузерному запросу и не объясняет 403.
+
+### Последний неуспешный runtime
+
+Источник: `smersh16/br/main/mirage/lampac_logs-8.txt`, blob SHA `5b67c4baa0e754f2f8f05c2439fac75676003ddd`.
+
+- A/B/C не запускался (`movie_route_test=disabled`).
+- Borth присутствует; POST /movies HTTP 200, но JSON не содержит `pnr/pnk/pnw/pnc`.
+- AllPlay control WebSocket отсутствует.
+- Manifest requests получают HTTP 403.
+- POST fetch к aport-as получает HTTP 403 с `X-VD: token_decrypt`; Origin, Referer, Accepts-Controls и Authorizations присутствуют.
+- После этого: `initial_capture_timeout`, endpoint 503.
+- Точная причина `token_decrypt` и manifest 403 не установлена. POST body log8 обозначен `non_json_body`, схема не известна.
+
+### Текущие статусы задач
+
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: HAR Kinogo разобран; fileList найден; пять ID сопоставлены с эпизодом/озвучкой; ответы POST и master playlists проверены.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: log8 разобран; подтверждено, что это обычный FetchAsync путь, а не A/B/C.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: A/B/C код ранее реализован; CI #302 для code commit `48759e7923f89acbfcd0f70bc449b19f742d5266` прошёл Build every module.
+- НЕ ВЫПОЛНЕНО: runtime A/B/C.
+- НЕ УСТАНОВЛЕНО: точная причина `X-VD: token_decrypt` и CDN manifest 403.
+- НЕ ПОДТВЕРЖДЕНО: успешная загрузка media segments/воспроизведение всех пяти вариантов из HAR.
+- Код MirageTs в рамках анализа HAR не менялся.
+
+### Следующий обоснованный шаг
+
+Провести A/B/C при `debug=true` на одном и том же target `id_file` и `token_movie`:
+- A — source ID + browser Continue.
+- B — target ID + browser Continue URL rewrite.
+- C — target ID + FetchAsync.
+Убедиться по логам, что test_mode действительно A/B/C. Сопоставить безопасно только имена form fields, Borth presence/length, response JSON keys и presence flags `pnr/pnk/pnw/pnc`, control WebSocket и manifest status. Не логировать значения токенов, Borth, cookies, подписанных URL и заголовков.
+
+B/C — наиболее полезное сравнение для оценки различия способов отправки при одном target ID. При интерпретации учитывать, что HAR показал изменение состава POST body: `audio`/`subtitle` были только в первом запросе.
+
+### Дополнительная проверка исходников
+
+В рабочей ветке `fix/miragets-diag-lifecycle` на момент чтения:
+- `mods/MirageTs/Controller.cs` blob SHA: `a57568e4202584428c793ea342c16442ffefdb00`.
+- В commit `bb68a7edf7309c653b548220c8853b69c897479e` изменены referer, route host condition и стартовый URL с `kinogo-go.tv` на `kinogo-fun.tv`.
+- Commit `9bedc20e0b35f0dbd97dc6c3b135368827bde6c2` добавляет CI build на push в любую ветку.
+- Точный текущий branch HEAD отдельно не установлен в этом сеансе.
+- Upstream `smersh16/lampac` не менялся.
