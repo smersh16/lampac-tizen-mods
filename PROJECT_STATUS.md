@@ -7,9 +7,9 @@
 ### Последний код
 - Репозиторий: smersh16/lampac-tizen-mods.
 - Ветка: fix/miragets-diag-lifecycle.
-- Последний кодовый commit: 9276ccbc15baa851235ba3f3b8da84db9c724f1d.
+- Последний кодовый commit: b0f9a8178b2df5c8febd42add0e8982697c9c6bb.
 - Документация MirageTs синхронизирована с EXTINF seek, lifecycle cleanup, ping и fingerprint diagnostics.
-- Последний документальный commit WORK_LOG: cb03c7a8d74a7a34cc83bb8d040f991e0b678502; README commit: 898d57f5604ee6004351984d19c23ad62b9f3076; PROJECT_STATUS обновляется этой записью.
+- Последний документальный commit WORK_LOG: 907a8c70d15a9956ad09f4dbab9c02df993937a4; README commit: a34836a9d05530db4ee7ca8f36c4f51f6938b494; PROJECT_STATUS обновляется этой записью.
 
 ### Выполненные изменения
 - PlaywrightBrowser сохраняется как владелец активной player page; закрытие BrowserContext через Dispose добавлено при замене, ошибках и cleanup.
@@ -29,7 +29,9 @@
 - Commit fcef8f886c326ea1f6a10ccb6321f0a4ddb47690 добавил единый порядок блокировок для curenthsl.lastseek и idle cleanup.
 - Commit 4c810834db3f769225ad9d57171ca94540d21de2 добавил guards для callbacks/route старой страницы и запрещает fallback после смены активной player session; Actions #260 завершился success.
 - Actions #257 для fcef8f8 завершился success, подтвердив синхронизацию tuple/seek locks.
-- Commit 97d1ebb475674c8852e6d916c0a2bd490809bff5 и уточнение 9276ccbc15baa851235ba3f3b8da84db9c724f1d привязали cache wait/fallback/seek к странице исходной сессии. Actions #263/#264 для этих commits на момент записи ещё выполняются.
+- Commits 97d1ebb475674c8852e6d916c0a2bd490809bff5 и 9276ccbc15baa851235ba3f3b8da84db9c724f1d привязали cache wait/fallback/seek к странице исходной сессии; Actions #263/#264 завершились success.
+- Commit 6ca9eee321fdc8cd69b453756a94bcac83d4cc69 добавил безопасную диагностику sent/received frames AllPlay control WebSocket; Actions #268 завершился success.
+- Commit b0f9a8178b2df5c8febd42add0e8982697c9c6bb обновляет idle timestamp при сетевых запросах и WS frames, а также безопасно фиксирует сводку POST /events без секретов; Actions #271 на момент записи выполняется.
 - Actions #251–#253 относятся к предыдущим SHA до последнего исправления fingerprint-литерала.
 - CI workflow подтверждает компиляцию с checkout lampac-nextgen/lampac, но не runtime playback.
 
@@ -44,8 +46,8 @@
 ### Статусы
 - ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: изменения Controller.cs и README опубликованы.
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: CI #255 success для кода 5a7e3292.
-- ВЫПОЛНЕНО И ПРОВЕРЕНО: CI #255/#256 success для кода 5a7e3292; #257 success для fcef8f8; #260 success для 4c81083.
-- В ПРОЦЕССЕ: CI для последних кодовых commits 97d1ebb/9276ccb и связанных документационных commits.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: CI #255/#256 success для кода 5a7e3292; #257 success для fcef8f8; #260 success для 4c81083; #263/#264 success для 97d1ebb/9276ccb; #268 success для 6ca9eee3.
+- В ПРОЦЕССЕ: CI для b0f9a817 и последующих документационных commits.
 - НЕ ПРОВЕРЕНО: runtime cleanup, ping, fingerprint, CDN 403.
 - НЕ ПОДТВЕРЖДЕНО: связь ping с длительной паузой или CDN 403.
 
