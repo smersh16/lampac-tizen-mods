@@ -109,6 +109,7 @@ URI в HLS playlist, включая URI-атрибуты тегов, разре�
 - network-request, network-request-headers, network-response-headers, network-failed, network-movie-response, route-movie — запросы браузера, захват имён разрешённых заголовков без их значений, ошибки транспорта и форма ответа POST /movies/ без тела и значений полей.
 - network-response-403 — метаданные ответа и запроса; Origin/Referer выводятся только как scheme + authority, Authorization/Cookie/custom-header выводятся только как признаки наличия, значения секретных заголовков не печатаются.
 - route-iframe, network-iframe-response, player-navigation, player-page-error, player-console, player-websocket — загрузка страницы/iframe, ошибки JavaScript и WS.
+- player-websocket-frame — для control WebSocket с query-ключами sid/v/t записываются направление frame, JSON message type, имена полей, признаки edge_hash/playlist_hash и числовой ttl; значения токенов/hash и полное содержимое frame не логируются.
 - network-response, network-candidate, network-cache, player-pause — статусы HLS/media ответов, классификация и сохранение ресурсов.
 - player — таймаут с агрегатными счётчиками запросов, ошибок, media responses и сохранённых ресурсов.
 - local-trans, local-ts, cache-wait, cache-seek — выдача локальных ресурсов и cache wait.
