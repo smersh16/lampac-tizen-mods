@@ -1712,3 +1712,61 @@ Git:
 
 Следующий шаг:
 Проверить CI для актуального HEAD, затем выполнить runtime-проверку одного `.m4s` сегмента: OPTIONS отсутствует, GET=200, Origin/Referer присутствуют, нестандартные заголовки отсутствуют.
+
+
+## [2026-12-19] — Анализ lampac_logs_6.txt: manifest 403 после старта сервера
+
+Цель:
+Проверить, меняется ли результат после перезапуска, уточнить источник HTTP 403 и сопоставить новый runtime-лог с предыдущими попытками для `id_file=890537`.
+
+Выполнено:
+- Прочитан `smersh16/br:main/mirage/lampac_logs_6.txt`, blob SHA `9fbb28f2b4b1c4c2ab6f3b0f8a649d80d040b31e`.
+- Проверен startup sequence: Chromium запускается; ветка `fix/miragets-diag-lifecycle` загружает commit `68e776fc3bc0b3dddb40d3be37a9c7e6d2d0bb19); MirageTs компилируется и загружается.
+- Проверен commit `68e776f`: он только переименовывает локальные переменные в диагностическом блоке 403 для устранения CS0136; сетевую логику не меняет.
+- Прослежена последовательность `id_file=890537`: новая Playwright page; ответ endpoint `/movies/` HTTP 200 и JSON с HLS-полями; три manifest GET на разных хостах; все три HTTP 403; HLS исчерпывает URL; timeout и HTTP 503.
+- Из диагностических строк 403 установлено: `server=nginx`, `content-length=548`, тело — стандартная HTML-страница nginx 403. Поля `cf-ray`, `cf-mitigated`, `via`, `x-cache` отсутствуют в сохранённом наборе response headers; `X-VD` не показан.
+- Сверен User-Agent: входящий запрос Lampac имеет Chrome 159; Playwright BrowserContext использует фиксированный `Http.UserAgent` Chrome 131 и соответствующие client hints Chrome 131. Это подтверждено исходником Lampac Chromium.cs / Http.cs. Само по себе не доказывает причину отказа.
+- Проверен lifecycle: MirageTs создаёт `PlaywrightBrowser`, получает page через `NewPageAsync(... keepopen:false)`; в `goMovie()` виден вызов `page.CloseAsync()`, но явного Dispose локального PlaywrightBrowser / закрытия BrowserContext в этом пути нет. Зафиксировано как отдельный потенциальный lifecycle/resource leak, не как установленная причина 403.
+
+Изменённые файлы:
+- `PROJECT_STATUS.md`
+- `WORK_LOG.md`
+
+Команды и проверки:
+- GitHub fetch: `mirage/lampac_logs_6.txt`, `mods/MirageTs/Controller.cs`, `PROJECT_STATUS.md`, `WORK_LOG.md`.
+- GitHub commit diff: `68e776fc3bc0b3dddb40d3be37a9c7e6d2d0bb19`.
+- Проверен upstream Lampac `Shared/PlaywrightCore/Chromium.cs` и `Shared/Services/HTTP/Http.cs` для контракта User-Agent и BrowserContext.
+- Код MirageTs не изменялся; сборка CI отдельно не запускалась. В runtime log видно, что модуль MirageTs скомпилирован и загружен.
+
+Фактические результаты:
+- Перезапуск сервера не гарантировал успех: первая показанная после старта попытка для `id_file=890537` снова завершилась тремя manifest 403.
+- Ошибка извлечения видео — downstream-результат отказа на manifest: `all manifest URLs exhausted` → `master_present=false` → `initial_capture_timeout` → HTTP 503.
+- 403 в log6 имеет nginx signature и не содержит `X-VD: origin_mismatch`; нельзя приравнивать его к ранее A/B-исследованному типу 403.
+- Получение JSON с HLS-полями проходит; отказ происходит позже, на CDN manifest GET.
+
+Обнаруженные проблемы / неизвестное:
+- В log6 не записаны значения Origin/Referer для manifest GET, фактический egress/proxy и полные response headers; поэтому точное правило nginx, вызвавшее 403, не установлено.
+- Разница UA Chrome159 (клиент Lampac) и Chrome131 (Playwright) подтверждена, но не доказана как причина.
+- Возможный незакрытый BrowserContext в lifecycle goMovie требует отдельной проверки; причинная связь с 403 не доказана.
+- В этом log6 нет успешного воспроизведения после перезапуска для сравнения.
+
+Принятые решения:
+- Не менять CDN header policy и не расширять исключения по текущему логу.
+- Разделять nginx 403 из log6 и ранее исследованные 403 с `X-VD: origin_mismatch`.
+- Следующий диагностический шаг — собрать для manifest GET безопасные значения/признаки Origin, Referer, Sec-Fetch-Site/Mode, proxy/egress и полный набор response headers; отдельно проверить закрытие BrowserContext.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: разбор последовательности log6 и источника nginx 403 по сохранённой диагностике.
+- НЕ ПОДТВЕРЖДЕНО: конкретное условие отказа nginx.
+- НЕ ПОДТВЕРЖДЕНО: причинная связь UA Chrome131 с отказом.
+- НЕ ПОДТВЕРЖДЕНО: влияние возможного BrowserContext leak на воспроизведение.
+
+Git:
+- Ветка: `fix/miragets-diag-lifecycle`.
+- Кодовый commit, загруженный сервером: `68e776fc3bc0b3dddb40d3be37a9c7e6d2d0bb19`.
+- Изменения кода MirageTs в этом этапе не вносились.
+- Документационные commits: PROJECT_STATUS и WORK_LOG обновлены последовательно; push выполнен через GitHub Contents API.
+
+Следующий шаг:
+Сопоставить 403 manifest GET с фактическими Origin/Referer и proxy/egress, не раскрывая подписанные URL; отдельно проверить lifecycle закрытия BrowserContext. Не возвращаться к seek/cache fallback, пока manifest не загружается.
+
