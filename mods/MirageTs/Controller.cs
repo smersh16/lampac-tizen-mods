@@ -856,13 +856,17 @@ public class MirageController : BaseOnlineController<ModuleConf>
     {
         lock (locker) curenthsl.lastreq = DateTime.Now;
         var sw = Stopwatch.StartNew();
+        IPage resourcePage = page;
         if (!MirageResourceCache.TryGet(resourceId, out var resource))
         {
             Diag("cache-wait", $"resource={resourceId}; result=unknown_resource_id; elapsed_ms={sw.ElapsedMilliseconds}");
             return null;
         }
-
-        IPage resourcePage = page;
+        if (!ReferenceEquals(page, resourcePage))
+        {
+            Diag("cache-wait", $"resource={resourceId}; result=stale_player_session; elapsed_ms={sw.ElapsedMilliseconds}");
+            return null;
+        }
         string path = resource.CachePath;
         string name = Path.GetFileName(new Uri(resource.Url).AbsolutePath);
         int.TryParse(Regex.Match(name, "seg-([0-9]+)").Groups[1].Value, out int indexSeg);
