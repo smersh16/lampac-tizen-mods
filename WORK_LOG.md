@@ -2178,3 +2178,43 @@ Git:
 - GitHub Actions #302 завершился success на commit 48759e7923f89acbfcd0f70bc449b19f742d5266; шаг Build every module — success. Компиляция всех модулей подтверждена.
 - CI #300/#301 относится к документационным commits, содержащим предыдущую некомпилируемую версию кода; их результаты не могут подтверждать исправленный commit.
 - Runtime не запускался. До успешного #302 сервер не обновлять.
+
+
+## 2026-12-19 — Анализ runtime log8 (попытки без A/B/C)
+
+Цель:
+- Проверить, был ли запущен контролируемый тест после установки диагностической версии, и сопоставить новые runtime-данные с HAR и log7.
+
+Источник:
+- smersh16/br, mirage/lampac_logs-8.txt, ref main.
+- GitHub blob SHA: 5b67c4baa0e754f2f8f05c2439fac75676003ddd.
+
+Подтверждено:
+- Сервер загрузил MirageTs из ветки fix/miragets-diag-lifecycle, commit beb659e19f1ea5f19f6966eaee42e0c00044e011; в логе есть строки обновления модуля и loaded module: MirageTs.
+- Во всех четырёх сессиях video-request query_keys не содержат movie_route_test; значение movie_route_test=disabled. Следовательно, A/B/C не запускались, все запросы прошли по штатному Route.FetchAsync.
+- В трёх сессиях target id_file=890537, в одной — 890547. Во всех четырёх source_path_id=890602.
+- Для всех /movies запросов: Borth присутствует, длина 153; response status 200; response headers Borth и pn присутствуют; JSON root содержит skipTime, removeTime, hlsSource, tracks, hasEmbeddedAds, type, autoplay, time, но не содержит pnr/pnk/pnw/pnc.
+- Во всех четырёх сессиях AllPlay control WebSocket отсутствует; открывается только echo.websocket.org с allplay_control_candidate=False.
+- Manifest-запросы на зеркала получают HTTP 403; AllPlay переключает зеркала и исчерпывает manifest URLs.
+- POST fetch к aport-as получает HTTP 403 с X-VD=token_decrypt. В этих запросах Origin и Referer соответствуют aport-as; Accepts-Controls и Authorizations присутствуют; Authorization и Cookie отсутствуют.
+- После неудач player завершается initial_capture_timeout, endpoint возвращает 503.
+
+Интерпретация:
+- Отсутствие Borth на запросе /movies исключено как причина именно этих сессий: диагностически Borth присутствует и при отправке запроса.
+- Отсутствие Origin/Referer/Accepts-Controls/Authorizations также не объясняет наблюдаемый token_decrypt: все эти заголовки присутствуют.
+- Наличие response headers Borth/pn само по себе не подтверждает выдачу AllPlay control-конфигурации: JSON pnr/pnk/pnw/pnc по-прежнему отсутствуют.
+- Так как movie_route_test отключён, log8 не позволяет различить влияние подмены ID и Route.FetchAsync. Причина token_decrypt и CDN 403 остаётся неустановленной.
+- Поля POST body обозначены диагностикой как non_json_body; схема тела в log8 не раскрыта. Не делать выводов о корректности или содержимом body.
+
+Изменённые файлы:
+- Только документация будет обновлена после анализа; код не менялся в этом этапе.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: диагностическая версия действительно развернута; обычный режим воспроизводит отсутствие AllPlay config и 403.
+- НЕ ВЫПОЛНЕНО: runtime A/B/C.
+- НЕ УСТАНОВЛЕНО: точная причина X-VD=token_decrypt.
+
+Следующий шаг:
+- При debug=true выполнить три отдельных запроса к /lite/mirage/video с одинаковыми id_file=890537 и token_movie, добавив movie_route_test=A, затем B, затем C.
+- Проверить в video-request, что query_keys включает movie_route_test, а в route-movie test_mode равен A/B/C соответственно.
+- Сопоставить /movies response shape, control WebSocket и manifest status. Не передавать секретные значения.
