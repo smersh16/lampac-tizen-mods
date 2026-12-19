@@ -2710,3 +2710,54 @@ Git и CI:
 
 Следующий шаг:
 - Дождаться CI; при success выполнить runtime-проверку. Если source_page_present=false, не считать исправление рабочим и установить поддерживаемый источник URL Kinogo.
+
+
+## 2026-12-19 — Исправление получения списка Aport через реальный iframe Kinogo
+
+Цель:
+Устранить прямой запрос Aport только с `token_movie`, который в автономных проверках возвращал HTTP 404, и получать список файлов через URL iframe, реально опубликованный в HTML страницы Kinogo.
+
+Выполнено:
+- `Index()` теперь вызывает `iframe(sourcePageUrl)`, а не `iframe(tokenMovie)`.
+- Новый helper `TryExtractAportIframeUrl` разбирает iframe-теги, извлекает `data-src`/`src`, разрешает относительный URL относительно страницы Kinogo и принимает только Aport host вида `aport-*.allarknow.online`.
+- Для iframe URL обязательны оба непустых query-параметра `token_movie` и `token`.
+- `iframe()` выполняет последовательность Kinogo HTML GET → извлечение Aport iframe URL → Aport iframe GET → разбор `fileList`.
+- Cache key для списка изменён на URL страницы Kinogo, чтобы список соответствовал конкретной странице, а не одному token_movie.
+- Реальные секретные значения и query string в лог не выводятся.
+
+Изменённые файлы:
+- `mods/MirageTs/Controller.cs`.
+
+Команды и проверки:
+- Перед изменением подтверждён branch HEAD `127c76900122d51f82fdaae3373d482f915c73c8`.
+- Кодовые commits: `261dca13911b97845ca0d6eec148cd3d9293c859`, `864bc6b64b705d095b9e272a42c1623f0dd749ca`.
+- Повторно прочитан файл из GitHub; regex в C# проверен на предмет корректного escaping.
+- GitHub Actions run `50511429647` queued; CI result not yet confirmed.
+- Runtime test not performed.
+
+Фактические результаты:
+- Старый вызов Aport root с одним `token_movie` удалён из пути получения списка.
+- Код теперь извлекает URL iframe из реального HTML Kinogo, включая `token`, если страница действительно отдаёт такой iframe.
+- Успешная сборка и runtime-проход цепочки пока не подтверждены.
+
+Обнаруженные проблемы:
+- По HAR подтверждено, что одна сохранённая Kinogo HTML response содержала Aport iframe URL с обоими параметрами; для другого сохранённого HTML в исследовательском репозитории используется Datavex iframe. Значит, источник плеера может отличаться между материалами.
+- Наличие URL страницы Kinogo в metadata API по-прежнему не установлено. Без него `FindKinogoPageUrl(data)` вернёт null, и Index не сможет вызвать новый flow.
+- Проверка host ограничена `aport-*.allarknow.online`; другие Aport host patterns этим helper не принимаются.
+
+Принятые решения:
+- Не синтезировать slug Kinogo из названия, ID или `orid`.
+- Не делать прямой запрос Aport только с `token_movie`.
+- Не менять upstream `smersh16/lampac`.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: code change committed and read back.
+- В ПРОЦЕССЕ: CI.
+- ЗАПЛАНИРОВАНО: runtime проверка metadata URL → Kinogo HTML → Aport iframe → `fileList` → Playwright `/movies` → manifest.
+
+Коммиты:
+- `261dca13911b97845ca0d6eec148cd3d9293c859`
+- `864bc6b64b705d095b9e272a42c1623f0dd749ca`
+
+Следующий шаг:
+- Дождаться CI. После success проверить один runtime запрос. Если metadata URL отсутствует, реализовать подтверждённый resolver Kinogo по входным данным поиска; не маскировать отсутствие URL предположительным slug.
