@@ -106,9 +106,21 @@ public class MirageController : BaseOnlineController<ModuleConf>
     {
         if (headers == null) return "auth_headers=unavailable";
         string[] names = { "authorization", "authorizations", "accepts-controls", "cookie", "borth" };
-        string summary = string.Join("; ", names.Where(n => headers.TryGetValue(n, out var value) && !string.IsNullOrEmpty(value))
-            .Select(n => SafeSecretValueSummary(n, headers.First(h => h.Key.Equals(n, StringComparison.OrdinalIgnoreCase)).Value)));
-        return summary.Length > 0 ? summary : "auth_headers=none_present";
+        var summaries = new List<string>();
+        foreach (string name in names)
+        {
+            var header = headers.FirstOrDefault(h => h.Key.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(header.Value)) summaries.Add(SafeSecretValueSummary(name, header.Value));
+        }
+        return summaries.Count > 0 ? string.Join("; ", summaries) : "auth_headers=none_present";
+    }
+
+    static string SafeTextSecretSummary(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "text_secrets=empty";
+        var matches = Regex.Matches(text, @"(?i)[\"']?(token_movie|token|sid|pnk|pnr|pnw|pnc|borth|refToken|loadId)[\"']?\s*[:=]\s*[\"']?([^&\s,;\"'<>]+)");
+        var summaries = matches.Cast<Match>().Take(24).Select(m => SafeSecretValueSummary(m.Groups[1].Value, Uri.UnescapeDataString(m.Groups[2].Value)));
+        return string.Join("; ", summaries);
     }
 
     string CaptureTraceId()
@@ -468,7 +480,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     
             JToken data = result.data;
             string tokenMovie = data["token_movie"] != null ? data.Value<string>("token_movie") : null;
-            Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}; {SafeSecretValueSummary("token_movie", tokenMovie)}; {SafeDataFieldSummary(data)}");
+            Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}; {SafeSecretValueSummary("token_movie", tokenMovie)}; {SafePostSecretSummary(data.ToString(Formatting.None))}; {SafeDataFieldSummary(data)}");
             indexStage = "iframe";
             var iframeTimer = Stopwatch.StartNew();
             var frame = await iframe(tokenMovie);
@@ -2005,7 +2017,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                         string body = await fetchResponse.TextAsync().ConfigureAwait(false);
                         string iframeContentType = fetchResponse.Headers.TryGetValue("content-type", out var iframeCt) ? iframeCt : string.Empty;
-                        PlayerDiag("route-iframe", $"response; status={fetchResponse.Status}; content_type={iframeContentType}; body_chars={body.Length}; player_marker={body.Contains("player", StringComparison.OrdinalIgnoreCase)}; {SafeQuerySecretSummary(route.Request.Url)}");
+                        PlayerDiag("route-iframe", $"response; status={fetchResponse.Status}; content_type={iframeContentType}; body_chars={body.Length}; player_marker={body.Contains("player", StringComparison.OrdinalIgnoreCase)}; {SafeQuerySecretSummary(route.Request.Url)}; {SafeTextSecretSummary(body)}");
 
                         var injected = @"
                                 <script>
@@ -2066,7 +2078,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                         string json = await fetchResponse.TextAsync().ConfigureAwait(false);
                         string movieContentType = fetchResponse.Headers.TryGetValue("content-type", out var movieCt) ? movieCt : string.Empty;
-                        PlayerDiag("route-movie", $"response; status={fetchResponse.Status}; content_type={movieContentType}; body_chars={json.Length}; {JsonShape(json)}");
+                        PlayerDiag("route-movie", $"response; status={fetchResponse.Status}; content_type={movieContentType}; body_chars={json.Length}; {JsonShape(json)}; {SafePostSecretSummary(json)}");
 
                         await route.FulfillAsync(new RouteFulfillOptions
                         {
@@ -2137,7 +2149,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                             .Where(k => k.Equals("borth", StringComparison.OrdinalIgnoreCase) || k.Equals("pn", StringComparison.OrdinalIgnoreCase) ||
                                 k.StartsWith("pn-", StringComparison.OrdinalIgnoreCase))
                             .OrderBy(k => k, StringComparer.OrdinalIgnoreCase));
-                        PlayerDiag("network-movie-response", $"test_mode={(movieRouteTest.Length > 0 ? movieRouteTest : "normal")}; status={response.Status}; content_type={movieResponseType}; body_chars={movieBody.Length}; request_borth_present={movieBorthPresent}; request_borth_length={(movieBorthPresent ? movieBorth.Length : 0)}; response_header_names={movieResponseHeaderNames}; {JsonShape(movieBody)}");
+                        PlayerDiag("network-movie-response", $"test_mode={(movieRouteTest.Length > 0 ? movieRouteTest : "normal")}; status={response.Status}; content_type={movieResponseType}; body_chars={movieBody.Length}; {SafePostSecretSummary(movieBody)}; request_borth_present={movieBorthPresent}; request_borth_length={(movieBorthPresent ? movieBorth.Length : 0)}; response_header_names={movieResponseHeaderNames}; {JsonShape(movieBody)}");
                         return;
                     }
                     if (response.Request.Method == "GET" && response.Url.Contains("token_movie="))
