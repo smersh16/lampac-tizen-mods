@@ -723,7 +723,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         }
     }
 
-    async Task<bool> TryDownloadResource(MirageResourceCache.Resource resource, string reason, string traceId = null)
+    async Task<bool> TryDownloadResource(MirageResourceCache.Resource resource, string reason, string traceId = null, IPage sourcePage = null)
     {
         if (resource == null)
             return false;
@@ -733,7 +733,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         var attempt = resourceFallbackTasks.GetOrAdd(
             resource.Id,
             _ => new Lazy<Task<bool>>(
-                () => DownloadResourceFallback(resource, reason, traceId),
+                () => DownloadResourceFallback(resource, reason, traceId, sourcePage),
                 LazyThreadSafetyMode.ExecutionAndPublication));
 
         bool success = await attempt.Value.ConfigureAwait(false);
@@ -747,7 +747,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return success;
     }
 
-    async Task<bool> DownloadResourceFallback(MirageResourceCache.Resource resource, string reason, string traceId)
+    async Task<bool> DownloadResourceFallback(MirageResourceCache.Resource resource, string reason, string traceId, IPage sourcePage = null)
     {
         var sw = Stopwatch.StartNew();
         try
@@ -755,7 +755,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (System.IO.File.Exists(resource.CachePath))
                 return true;
 
-            var currentPage = page;
+            var currentPage = sourcePage ?? page;
             if (currentPage == null)
             {
                 Diag("cache-fallback", $"failed; resource={resource.Id}; reason=page_unavailable; trigger={reason}", traceId);
@@ -1503,6 +1503,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
         var movieStarted = Stopwatch.StartNew();
         PlaywrightBrowser browser = null;
+        IPage sessionPage = null;
         PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; endpoint={SafeEndpoint(uri)}");
         try
         {
@@ -1533,8 +1534,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
             resourceSeekPositions.Clear();
             lock (seekLocker) lastSeekAt = DateTime.MinValue;
 
-            page = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
-            if (page == null)
+            sessionPage = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
+            page = sessionPage;
+            if (sessionPage == null)
             {
                 browser.Dispose();
                 browser = null;
@@ -1546,7 +1548,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             int requestEvents = 0, requestFailures = 0, mediaResponses = 0, capturedResources = 0, moviePostResponses = 0;
             var pingRequests = new ConcurrentDictionary<IRequest, long>();
 
-            page.Request += (_, request) =>
+            sessionPage.Request += (_, request) =>
             {
                 try
                 {
@@ -1575,7 +1577,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 catch (Exception ex) { PlayerDiagException("network-request", ex); }
             };
 
-            page.RequestFailed += (_, request) =>
+            sessionPage.RequestFailed += (_, request) =>
             {
                 try
                 {
@@ -1596,12 +1598,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 catch (Exception ex) { PlayerDiagException("network-failed", ex); }
             };
 
-            page.PageError += (_, error) =>
+            sessionPage.PageError += (_, error) =>
             {
                 try { PlayerDiag("player-page-error", SafeDiagnosticText(error)); }
                 catch (Exception ex) { PlayerDiagException("player-page-error", ex); }
             };
-            page.Console += (_, message) =>
+            sessionPage.Console += (_, message) =>
             {
                 try
                 {
@@ -1610,22 +1612,22 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 }
                 catch (Exception ex) { PlayerDiagException("player-console", ex); }
             };
-            page.FrameNavigated += (_, frame) =>
+            sessionPage.FrameNavigated += (_, frame) =>
             {
                 try
                 {
-                    if (frame == page.MainFrame)
+                    if (frame == sessionPage.MainFrame)
                         PlayerDiag("player-navigation", $"main_frame={SafeEndpoint(frame.Url)}");
                 }
                 catch (Exception ex) { PlayerDiagException("player-navigation", ex); }
             };
-            page.WebSocket += (_, socket) =>
+            sessionPage.WebSocket += (_, socket) =>
             {
                 try { PlayerDiag("player-websocket", $"opened; endpoint={SafeEndpoint(socket.Url)}"); }
                 catch (Exception ex) { PlayerDiagException("player-websocket", ex); }
             };
 
-            await page.RouteAsync("**/*", async route =>
+            await sessionPage.RouteAsync("**/*", async route =>
             {
                 try
                 {
@@ -1746,7 +1748,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             TaskCompletionSource<bool> tcsPageResponse = new();
             string masterResourceId = null;
 
-            page.Response += async (sender, response) =>
+            sessionPage.Response += async (sender, response) =>
             {
                 try
                 {
@@ -1848,7 +1850,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     {
                         PlayerDiagException("network-cache-body", ex);
                         if (resource != null && (playlist || segment || mediaLike) &&
-                            await TryDownloadResource(resource, "body_read_failed", traceId).ConfigureAwait(false))
+                            await TryDownloadResource(resource, "body_read_failed", traceId, sessionPage).ConfigureAwait(false))
                         {
                             Interlocked.Increment(ref capturedResources);
                             if (!playlist && IsPlaylist(resource))
@@ -1869,7 +1871,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                                 PlayerDiag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; source=fallback");
                                 try
                                 {
-                                    await page.EvaluateAsync(@"() =>
+                                    await sessionPage.EvaluateAsync(@"() =>
                                         document.getElementById('player').contentWindow.postMessage(
                                           JSON.stringify({ api: ""pause"" }),
                                           ""*""
@@ -1927,7 +1929,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         PlayerDiag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; bytes={body.Length}");
                         try
                         {
-                            await page.EvaluateAsync(@"() =>
+                            await sessionPage.EvaluateAsync(@"() =>
                                 document.getElementById('player').contentWindow.postMessage(
                                   JSON.stringify({ api: ""pause"" }),
                                   ""*""
@@ -1944,13 +1946,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
             };
 
             PlayerDiag("player-navigation", "goto_requested; endpoint=https://kinogo-fun.tv/");
-            PlaywrightBase.GotoAsync(page, "https://kinogo-fun.tv/");
+            PlaywrightBase.GotoAsync(sessionPage, "https://kinogo-fun.tv/");
 
             try { await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
             catch (TimeoutException)
             {
-                PlayerDiag("player", $"timeout; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}; page_url={SafeEndpoint(page?.Url)}");
-                var failedPage = page;
+                PlayerDiag("player", $"timeout; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}; page_url={SafeEndpoint(sessionPage?.Url)}");
+                var failedPage = sessionPage;
                 if (ReferenceEquals(page, failedPage)) page = null;
                 if (ReferenceEquals(playerBrowser, browser)) playerBrowser = null;
                 if (failedPage != null)
@@ -1975,7 +1977,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (string.IsNullOrEmpty(masterResourceId))
             {
                 PlayerDiag("player", "failed; first_segment_seen=true; playlist_not_captured");
-                var incompletePage = page;
+                var incompletePage = sessionPage;
                 if (ReferenceEquals(page, incompletePage)) page = null;
                 if (ReferenceEquals(playerBrowser, browser)) playerBrowser = null;
                 try { if (incompletePage != null) await incompletePage.CloseAsync().ConfigureAwait(false); } catch { }
@@ -1994,7 +1996,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         catch (Exception ex)
         {
             PlayerDiagException("player", ex);
-            var failedPage = page;
+            var failedPage = sessionPage;
             if (ReferenceEquals(page, failedPage)) page = null;
             if (ReferenceEquals(playerBrowser, browser)) playerBrowser = null;
             if (failedPage != null)
