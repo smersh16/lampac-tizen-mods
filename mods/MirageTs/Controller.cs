@@ -68,23 +68,22 @@ public class MirageController : BaseOnlineController<ModuleConf>
         catch { return "query_secret_summary=unavailable"; }
     }
 
+    static void CollectSecretProperties(JToken root, List<string> summaries)
+    {
+        if (root is not JContainer container) return;
+        foreach (var property in container.DescendantsAndSelf().OfType<JProperty>())
+        {
+            if (!Regex.IsMatch(property.Name, @"^(token|token_movie|sid|pnk|pnr|pnw|pnc|borth|refToken|loadId|authorization|authorizations|accepts-controls)$", RegexOptions.IgnoreCase)) continue;
+            if (property.Value.Type == JTokenType.String || property.Value.Type == JTokenType.Integer)
+                summaries.Add(SafeSecretValueSummary(property.Name, property.Value.ToString()));
+        }
+    }
+
     static string SafePostSecretSummary(string body)
     {
         if (string.IsNullOrWhiteSpace(body)) return "post_secrets=empty";
         var summaries = new List<string>();
-        try
-        {
-            JToken root = JToken.Parse(body);
-            if (root is JContainer container)
-            {
-                foreach (var property in container.DescendantsAndSelf().OfType<JProperty>())
-                {
-                    if (!Regex.IsMatch(property.Name, @"^(token|token_movie|sid|pnk|pnr|pnw|pnc|borth|refToken|loadId|authorization|authorizations|accepts-controls)$", RegexOptions.IgnoreCase)) continue;
-                    if (property.Value.Type == JTokenType.String || property.Value.Type == JTokenType.Integer)
-                        summaries.Add(SafeSecretValueSummary(property.Name, property.Value.ToString()));
-                }
-            }
-        }
+        try { CollectSecretProperties(JToken.Parse(body), summaries); }
         catch
         {
             try
@@ -92,10 +91,24 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 var fields = HttpUtility.ParseQueryString(body);
                 foreach (string name in fields.AllKeys.Where(n => !string.IsNullOrEmpty(n) && Regex.IsMatch(n, @"^(token|token_movie|sid|pnk|pnr|pnw|pnc|borth|refToken|loadId|authorization|authorizations|accepts-controls)$", RegexOptions.IgnoreCase)))
                     summaries.Add(SafeSecretValueSummary(name, fields[name]));
+                if (!string.IsNullOrWhiteSpace(fields["payload"]))
+                {
+                    try { CollectSecretProperties(JToken.Parse(fields["payload"]), summaries); }
+                    catch { summaries.Add("payload_json=parse_failed"); }
+                }
             }
             catch { }
         }
         return summaries.Count > 0 ? string.Join("; ", summaries) : "post_secrets=none_detected";
+    }
+
+    static string SafeAuthHeaderSummary(IReadOnlyDictionary<string, string> headers)
+    {
+        if (headers == null) return "auth_headers=unavailable";
+        string[] names = { "authorization", "authorizations", "accepts-controls", "cookie", "borth" };
+        string summary = string.Join("; ", names.Where(n => headers.TryGetValue(n, out var value) && !string.IsNullOrEmpty(value))
+            .Select(n => SafeSecretValueSummary(n, headers.First(h => h.Key.Equals(n, StringComparison.OrdinalIgnoreCase)).Value)));
+        return summary.Length > 0 ? summary : "auth_headers=none_present";
     }
 
     string CaptureTraceId()
@@ -1871,7 +1884,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         request.ResourceType == "xhr" || request.ResourceType == "fetch";
                     if (!relevant) return;
                     Interlocked.Increment(ref requestEvents);
-                    PlayerDiag("network-request", $"method={request.Method}; endpoint={SafeEndpoint(request.Url)}; resource={request.ResourceType}; post_data_present={request.PostData != null}; {SafeQuerySecretSummary(request.Url)}; {SafePostSecretSummary(request.PostData)}");
+                    PlayerDiag("network-request", $"method={request.Method}; endpoint={SafeEndpoint(request.Url)}; resource={request.ResourceType}; post_data_present={request.PostData != null}; {SafeQuerySecretSummary(request.Url)}; {SafePostSecretSummary(request.PostData)}; {SafeAuthHeaderSummary(request.Headers)}");
                 }
                 catch (Exception ex) { PlayerDiagException("network-request", ex); }
             };
