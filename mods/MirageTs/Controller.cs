@@ -16,6 +16,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -38,6 +39,64 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackSessionHeaders = new(StringComparer.OrdinalIgnoreCase);
     static readonly ConcurrentDictionary<string, Lazy<Task<bool>>> resourceFallbackTasks = new();
     static readonly ConcurrentDictionary<string, int> resourceSeekPositions = new();
+    static readonly byte[] diagnosticFingerprintKey = CreateDiagnosticFingerprintKey();
+
+    static byte[] CreateDiagnosticFingerprintKey()
+    {
+        byte[] key = new byte[32];
+        using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(key);
+        return key;
+    }
+
+    static string SafeSecretValueSummary(string name, string value)
+    {
+        if (string.IsNullOrEmpty(value)) return $"{name}=missing";
+        using var hmac = new HMACSHA256(diagnosticFingerprintKey);
+        string fingerprint = BitConverter.ToString(hmac.ComputeHash(Encoding.UTF8.GetBytes(value)))
+            .Replace("-", string.Empty).Substring(0, 16).ToLowerInvariant();
+        return $"{name}=present; length={value.Length}; fp={fingerprint}";
+    }
+
+    static string SafeQuerySecretSummary(string url)
+    {
+        try
+        {
+            var query = HttpUtility.ParseQueryString(new Uri(url).Query);
+            string[] names = { "token", "token_movie", "sid", "pnk", "pnr", "pnw", "pnc", "refToken", "loadId" };
+            return string.Join("; ", names.Where(n => query[n] != null).Select(n => SafeSecretValueSummary(n, query[n])));
+        }
+        catch { return "query_secret_summary=unavailable"; }
+    }
+
+    static string SafePostSecretSummary(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return "post_secrets=empty";
+        var summaries = new List<string>();
+        try
+        {
+            JToken root = JToken.Parse(body);
+            if (root is JContainer container)
+            {
+                foreach (var property in container.DescendantsAndSelf().OfType<JProperty>())
+                {
+                    if (!Regex.IsMatch(property.Name, @"^(token|token_movie|sid|pnk|pnr|pnw|pnc|borth|refToken|loadId|authorization|authorizations|accepts-controls)$", RegexOptions.IgnoreCase)) continue;
+                    if (property.Value.Type == JTokenType.String || property.Value.Type == JTokenType.Integer)
+                        summaries.Add(SafeSecretValueSummary(property.Name, property.Value.ToString()));
+                }
+            }
+        }
+        catch
+        {
+            try
+            {
+                var fields = HttpUtility.ParseQueryString(body);
+                foreach (string name in fields.AllKeys.Where(n => !string.IsNullOrEmpty(n) && Regex.IsMatch(n, @"^(token|token_movie|sid|pnk|pnr|pnw|pnc|borth|refToken|loadId|authorization|authorizations|accepts-controls)$", RegexOptions.IgnoreCase)))
+                    summaries.Add(SafeSecretValueSummary(name, fields[name]));
+            }
+            catch { }
+        }
+        return summaries.Count > 0 ? string.Join("; ", summaries) : "post_secrets=none_detected";
+    }
 
     string CaptureTraceId()
     {
@@ -396,7 +455,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     
             JToken data = result.data;
             string tokenMovie = data["token_movie"] != null ? data.Value<string>("token_movie") : null;
-            Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}; {SafeDataFieldSummary(data)}");
+            Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}; {SafeSecretValueSummary("token_movie", tokenMovie)}; {SafeDataFieldSummary(data)}");
             indexStage = "iframe";
             var iframeTimer = Stopwatch.StartNew();
             var frame = await iframe(tokenMovie);
@@ -754,7 +813,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             return BadRequest("movie_route_test must be A, B or C");
         if (movieRouteTest.Length > 0 && init?.debug != true)
             return BadRequest("movie_route_test requires Mirage debug=true");
-        Diag("video-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; id_file={id_file}; token_movie_present={!string.IsNullOrEmpty(token_movie)}; play={play}; ts_override={ts ?? "default"}; movie_route_test={(movieRouteTest.Length > 0 ? movieRouteTest : "disabled")}");
+        Diag("video-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; id_file={id_file}; token_movie_present={!string.IsNullOrEmpty(token_movie)}; {SafeSecretValueSummary("token_movie", token_movie)}; play={play}; ts_override={ts ?? "default"}; movie_route_test={(movieRouteTest.Length > 0 ? movieRouteTest : "disabled")}");
         bool blocked = await IsRequestBlocked(rch: false);
         Diag("video-request", $"blocked={blocked}");
         if (blocked) return badInitMsg;
@@ -1477,7 +1536,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             return default;
 
         string memKey = $"mirage:iframe:{token_movie}";
-        Diag("iframe", $"start; token_movie_present={!string.IsNullOrEmpty(token_movie)}");
+        Diag("iframe", $"start; token_movie_present={!string.IsNullOrEmpty(token_movie)}; {SafeSecretValueSummary("token_movie", token_movie)}");
         if (!hybridCache.TryGetValue(memKey, out (JToken all, JToken active) cache))
         {
             string json = null;
@@ -1791,7 +1850,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (!ReferenceEquals(page, sessionPage)) return;
                     TouchPlayerSession(sessionPage);
                     if (IsAllPlayEvents(request.Url) && request.Method == "POST")
-                        PlayerDiag("allplay-events", $"request; {SafeAllPlayEventsSummary(request.PostData)}");
+                        PlayerDiag("allplay-events", $"request; {SafeAllPlayEventsSummary(request.PostData)}; {SafePostSecretSummary(request.PostData)}; {SafeQuerySecretSummary(request.Url)}");
                     if (IsDatavexPing(request.Url))
                     {
                         pingRequests[request] = Stopwatch.GetTimestamp();
@@ -1812,7 +1871,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         request.ResourceType == "xhr" || request.ResourceType == "fetch";
                     if (!relevant) return;
                     Interlocked.Increment(ref requestEvents);
-                    PlayerDiag("network-request", $"method={request.Method}; endpoint={SafeEndpoint(request.Url)}; resource={request.ResourceType}; post_data_present={request.PostData != null}");
+                    PlayerDiag("network-request", $"method={request.Method}; endpoint={SafeEndpoint(request.Url)}; resource={request.ResourceType}; post_data_present={request.PostData != null}; {SafeQuerySecretSummary(request.Url)}; {SafePostSecretSummary(request.PostData)}");
                 }
                 catch (Exception ex) { PlayerDiagException("network-request", ex); }
             };
@@ -1933,7 +1992,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                         string body = await fetchResponse.TextAsync().ConfigureAwait(false);
                         string iframeContentType = fetchResponse.Headers.TryGetValue("content-type", out var iframeCt) ? iframeCt : string.Empty;
-                        PlayerDiag("route-iframe", $"response; status={fetchResponse.Status}; content_type={iframeContentType}; body_chars={body.Length}; player_marker={body.Contains("player", StringComparison.OrdinalIgnoreCase)}");
+                        PlayerDiag("route-iframe", $"response; status={fetchResponse.Status}; content_type={iframeContentType}; body_chars={body.Length}; player_marker={body.Contains("player", StringComparison.OrdinalIgnoreCase)}; {SafeQuerySecretSummary(route.Request.Url)}");
 
                         var injected = @"
                                 <script>
@@ -1960,7 +2019,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         string routeMode = movieRouteTest.Length > 0 ? movieRouteTest : "normal";
                         string transport = routeMode == "C" ? "fetch" : "browser_continue";
                         string postFields = SafePostFieldNames(route.Request.PostData);
-                        PlayerDiag("route-movie", $"test_mode={routeMode}; transport={transport}; source_path_id={sourcePathId}; target_path_id={targetPathId}; rewrite_applied={!string.Equals(route.Request.Url, newUrl, StringComparison.Ordinal)}; id_file={id_file}; post_data_present={route.Request.PostData != null}; post_fields={postFields}; borth_present={borthPresent}; borth_length={(borthPresent ? borthValue.Length : 0)}");
+                        PlayerDiag("route-movie", $"test_mode={routeMode}; transport={transport}; source_path_id={sourcePathId}; target_path_id={targetPathId}; rewrite_applied={!string.Equals(route.Request.Url, newUrl, StringComparison.Ordinal)}; id_file={id_file}; post_data_present={route.Request.PostData != null}; post_fields={postFields}; {SafePostSecretSummary(route.Request.PostData)}; borth_present={borthPresent}; borth_length={(borthPresent ? borthValue.Length : 0)}; {SafeSecretValueSummary("borth", borthPresent ? borthValue : null)}");
 
                         if (routeMode == "A")
                         {
@@ -2129,7 +2188,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                                     if (errHead.Length > 200) errHead = errHead.Substring(0, 200);
                                 }
                                 catch { }
-                                PlayerDiag("network-response-403", $"response_headers=[{respInfo}]; request_headers=[{reqInfo}]; origin={originAuthority}; referer={refererAuthority}; authorization_present={authorizationPresent}; cookie_present={cookiePresent}; accepts_controls_present={acceptsControlsPresent}; authorizations_present={authorizationsPresent}; body_head={errHead}");
+                                string authSummary = string.Join("; ", new[] { "authorization", "authorizations", "accepts-controls", "cookie" }.Where(n => errReqHeaders.ContainsKey(n)).Select(n => SafeSecretValueSummary(n, errReqHeaders[n])));
+                                PlayerDiag("network-response-403", $"response_headers=[{respInfo}]; request_headers=[{reqInfo}]; origin={originAuthority}; referer={refererAuthority}; authorization_present={authorizationPresent}; cookie_present={cookiePresent}; accepts_controls_present={acceptsControlsPresent}; authorizations_present={authorizationsPresent}; auth_fingerprints=[{authSummary}]; {SafeQuerySecretSummary(response.Url)}; body_head={errHead}");
                             }
                             catch (Exception diagEx) { PlayerDiagException("network-response-403", diagEx); }
                         }
@@ -2388,6 +2448,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     return default;
 
                 string apiUri = $"{init.apihost}/?token={init.token}&name={HttpUtility.UrlEncode(title)}&list={(serial == 1 ? "serial" : "movie")}";
+                Diag("search-api", SafeSecretValueSummary("init_token", init.token));
                 var apiTimer = Stopwatch.StartNew();
                 Diag("search-api", $"request; endpoint={SafeEndpoint(apiUri)}");
                 root = await httpHydra.Get<JObject>(apiUri, safety: true);
@@ -2418,6 +2479,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             else
             {
                 string apiUri = $"{init.apihost}/?token={init.token}&kp={kinopoisk_id}&imdb={imdb_id}&token_movie={token_movie}";
+                Diag("search-api", $"{SafeSecretValueSummary("init_token", init.token)}; {SafeSecretValueSummary("input_token_movie", token_movie)}");
                 var apiTimer = Stopwatch.StartNew();
                 Diag("search-api", $"request; endpoint={SafeEndpoint(apiUri)}");
                 root = await httpHydra.Get<JObject>(apiUri, safety: true);
