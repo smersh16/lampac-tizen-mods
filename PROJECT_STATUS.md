@@ -9,10 +9,10 @@
 - Ветка: fix/miragets-diag-lifecycle.
 - Последний кодовый commit: da085b9269463ee6a1f272569f2c22fc86942027.
 - Последний README commit: f772f4d6fdfde32a1e6055e4fbee5708fd67ac79.
-- Последний WORK_LOG commit: c86a9da94f878f8d200e7376527e2903a56a41f3.
+- Последний WORK_LOG commit: 603a2401049ff60b13750a6b4da34d0d28a250ba.
 - PROJECT_STATUS обновляется этой записью.
 - Upstream smersh16/lampac не изменялся; main HEAD = 248284e25b26d1094d1a4939f723e44004ab31c9.
-- GitHub Actions #281 (a8bcbd32), #285 (0317da60) и #289 (079f34cb) завершились success; #291 для code commit da085b92 на момент записи выполняется.
+- GitHub Actions #281 (a8bcbd32), #285 (0317da60), #289 (079f34cb) и #291 (da085b92) завершились success; Build every module = success.
 
 ### Новые подтверждённые результаты
 - В log4 успешная сессия id_file=890571 получила /movies response с pnr/pnk/pnw/pnc и открыла aport-as control WebSocket; первые manifest/init/segments были успешны. Segment 29 позднее получил 403 и в browser GET, и в fallback. Seek отправлен после первого 403, поэтому seek не является причиной исходного отказа.
@@ -41,7 +41,7 @@
 
 ### Статусы
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: статический сквозной анализ log4/log6/log_site/events, AllPlay bundle, MirageTs Controller и upstream Lampac ProxyManager/Chromium/Http.
-- ВЫПОЛНЕНО И ПРОВЕРЕНО: code commit a8bcbd32 прошёл CI #281 success; 0317da60 — #285 success; 079f34cb — #289 success; latest code commit da085b92 опубликован, CI #291 выполняется.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: code commit a8bcbd32 прошёл CI #281 success; 0317da60 — #285 success; 079f34cb — #289 success; latest code commit da085b92 — #291 success.
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: README и WORK_LOG обновлены.
 - НЕ ПОДТВЕРЖДЕНО: точная причина generic nginx 403; требуется наличие/отсутствие custom headers и WS config_update в failed runtime.
 - НЕ ПРОВЕРЕНО: runtime после 0317da60.
