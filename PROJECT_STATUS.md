@@ -1,8 +1,8 @@
 # Актуальное состояние — fingerprint-диагностика Mirage (2026-12-19)
 
 - Рабочая ветка: `fix/miragets-diag-lifecycle`.
-- Кодовые commits этапа: `6a23a12ff1a5153928f7a7cd3f3a4fcf322e7fde`, `e9013b53576fa87690d7111c0362f81e8e5fa8b`, `30b517f8f0d34ee542c85f44347c899ed4afd14f`, `e62d7b0780ee2ae84280545dcfb339ea69738a62`.
-- Последний Controller blob SHA: `42c5b2d6d314374d08deaf43c8a59588a67c76f9`.
+- Кодовые commits этапа: `6a23a12ff1a5153928f7a7cd3f3a4fcf322e7fde`, `e9013b53576fa87690d7111c0362f81e8e5fa8b`, `30b517f8f0d34ee542c85f44347c899ed4afd14f`, `9c1d92258b3d2896d7760e883e31dcf8823e5024`.
+- Последний Controller blob SHA: `1c8771ab62bc9f2e74fa63289746d6c919a23abb`.
 - Добавлены HMAC-SHA256 fingerprints для API `init.token`, `token_movie`, секретных полей metadata/POST/JSON payload, query параметров, Borth и auth/cookie headers.
 - Отпечатки используют случайный ключ процесса: сравнимы только в рамках одного непрерывного процесса Lampac; после рестарта отпечатки закономерно меняются.
 - Реальные значения токенов, cookies и заголовков не выводятся.
