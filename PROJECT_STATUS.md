@@ -2,6 +2,58 @@
 
 Дата обновления: 2026-12-19
 
+## Актуальное обновление — сквозной аудит CDN 403 и AllPlay/Lampac
+
+### Текущие Git-состояния
+- Рабочий репозиторий: smersh16/lampac-tizen-mods.
+- Ветка: fix/miragets-diag-lifecycle.
+- Последний кодовый commit: a8bcbd3251358914ce78655172c0a878b5a992d3.
+- Последний README commit: b214a88bde3a1fa281aef96f3cdb89f12f37ee19.
+- Последний WORK_LOG commit: 608ad006e9ad6fcaba5511c642e6b81e571ce923.
+- PROJECT_STATUS обновляется этой записью.
+- Upstream smersh16/lampac не изменялся; main HEAD = 248284e25b26d1094d1a4939f723e44004ab31c9.
+- GitHub Actions #281 для code commit a8bcbd32 на момент записи выполняется; итог сборки ещё не подтверждён.
+
+### Новые подтверждённые результаты
+- В log4 успешная сессия id_file=890571 получила /movies response с pnr/pnk/pnw/pnc и открыла aport-as control WebSocket; первые manifest/init/segments были успешны. Segment 29 позднее получил 403 и в browser GET, и в fallback. Seek отправлен после первого 403, поэтому seek не является причиной исходного отказа.
+- В log4 и log6 сессия id_file=890537 получила hlsSource, но корневые pnr/pnk/pnw/pnc отсутствовали; вместо control WS наблюдался echo.websocket.org. Три альтернативных manifest host вернули 403.
+- log_site.txt подтверждает, что реальный источник отправлял Accepts-Controls и Authorizations не только на .m4s, но и на .m3u8 GET вместе с Origin/Referer.
+- Предыдущие A/B тесты не изолировали Accepts-Controls/Authorizations для .m3u8. Результаты для .m4s/init нельзя распространять на master/media playlist.
+- AllPlay client code использует getStreamToken/waitStreamToken и config_update для обновления edge/playlist auth state. /events — telemetry queue, не источник HLS URL или token refresh.
+- Datavex api.datavex.ws/ping/ — отдельный embed/probe path; его нельзя считать AllPlay control heartbeat для userplay CDN.
+
+### Изменения кода
+- RememberResourceRequestHeaders раньше сохранял только пять стандартных заголовков. Это теряло Accepts-Controls, Authorizations и Client Hints/Sec-Fetch при APIRequest fallback.
+- Allowlist расширен для Authorization, Authorizations, Accepts-Controls, Cache-Control, Pragma, Priority, Sec-CH-UA, Sec-Fetch и ранее поддерживаемых заголовков.
+- network-request-headers/network-response-headers показывают имена этих заголовков без значений.
+- Fallback передаёт custom authorization headers только если они действительно были в browser request/session snapshot; Cookie вручную не копируется.
+- Это подтверждённое исправление неполноты fallback, но оно не доказывает и само по себе не устраняет прямой browser manifest 403.
+
+### Анализ причины 403 — статус
+- Для id_file=890537 наиболее сильная гипотеза: неполная /movies auth config без pnr/pnk/pnw/pnc приводит к отсутствию AllPlay control channel и, возможно, недействительным/отсутствующим Accepts-Controls/Authorizations на manifest GET. Это согласуется с исходными запросами, где оба заголовка присутствуют на .m3u8.
+- Гипотеза пока НЕ ДОКАЗАНА: в старом log6 нет значений/признаков Accepts-Controls и Authorizations для failed manifest GET. Нет и входящих WS config_update frames.
+- Generic nginx 403 (548-byte HTML, без X-VD) отличается от A/B 403 с X-VD: origin_mismatch. Не считать их одной причиной.
+- UA Chrome131 Windows в Playwright отличается от входящего Lampa UA Chrome159 Android, но успешная сессия 890571 в том же процессе показывает, что UA mismatch сам по себе не объясняет все отказы.
+- BaseOnlineController.proxy и proxy_data получают один выбранный ProxyManager BaseGet; inherent proxy mismatch не подтверждён. RCH может менять маршрут HttpHydra относительно Playwright, но активность RCH в пользовательском конфиге неизвестна.
+- Mirage.headers не передаётся в NewPageAsync и не меняет BrowserContext UA/JS fingerprint; не менять этот путь без доказательства конкретного header mismatch.
+
+### Статусы
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: статический сквозной анализ log4/log6/log_site/events, AllPlay bundle, MirageTs Controller и upstream Lampac ProxyManager/Chromium/Http.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: code commit a8bcbd32 опубликован; CI #281 ещё выполняется.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: README и WORK_LOG обновлены.
+- НЕ ПОДТВЕРЖДЕНО: точная причина generic nginx 403; требуется наличие/отсутствие custom headers и WS config_update в failed runtime.
+- НЕ ПРОВЕРЕНО: runtime после a8bcbd32.
+
+### Следующий шаг
+1. Дождаться CI #281.
+2. Только после успешной сборки снять один свежий runtime log для той же проблемной записи.
+3. Сопоставить route-movie root keys, player-websocket-frame config_update, network-response-403 origin/referer/custom-header flags и response X-VD.
+4. Если custom headers отсутствуют при корректном Origin, подтвердить неполную AllPlay auth config. Если они присутствуют, перейти к URL-specific/edge/IP validation; не приписывать отказ заголовкам заранее.
+
+
+
+Дата обновления: 2026-12-19
+
 ## Актуальное обновление — 2026-12-19: Playwright lifecycle и Datavex diagnostics
 
 ### Последний код
