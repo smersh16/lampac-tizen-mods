@@ -2,6 +2,46 @@
 
 Дата обновления: 2026-12-19
 
+## Текущий этап — контролируемый тест /movies A/B/C
+
+Этот раздел актуальнее предыдущих исторических записей ниже.
+
+### Текущие Git-состояния
+- Рабочий репозиторий: smersh16/lampac-tizen-mods.
+- Ветка: fix/miragets-diag-lifecycle.
+- Исходный подтверждённый HEAD перед этапом: e2a9914be95ec07102e05cb5d12eb9487ef72c33.
+- Кодовые commits этапа: 3c68d597349b07e8c4bf8c1b9233e9b7fa8d4c36 и 12a8aee2d878a25a676e19ecd673560920578ae7.
+- README модуля: 0b3356488aa26536d98e5e3181714bc44dfdc947.
+- WORK_LOG: b99cd0d5ff762b9cfeafda35c13df1a4a5c92e23.
+- Upstream smersh16/lampac не изменялся.
+
+### Выполнено
+- В Video добавлен необязательный movie_route_test=A|B|C; режим доступен только при debug=true.
+- A: оригинальный /movies path ID, browser route.ContinueAsync без переписывания.
+- B: целевой id_file, browser route.ContinueAsync с Url=newUrl.
+- C: целевой id_file, существующий Route.FetchAsync.
+- Тестовый режим обходит кешированную player session и создаёт новую сессию для каждого отдельного запроса.
+- Обычный вызов без movie_route_test сохраняет прежний Route.FetchAsync путь.
+- Диагностика фиксирует только JSON field names POST body, наличие/длину Borth, HTTP status, JSON shape и имена Borth/pn response headers; значения секретов не выводятся.
+- README MirageTs и WORK_LOG дополнены инструкцией и описанием эксперимента.
+
+### Проверки и фактический статус
+- GitHub Actions #297 для первичной реализации и #298 для актуального кода запущены.
+- На последней проверке #298: checkout, setup .NET и Check JSON — success; Build every module — in_progress.
+- Следовательно, компиляция актуального кода пока НЕ ПОДТВЕРЖДЕНА.
+- Runtime A/B/C ещё не запускался.
+- Точная причина CDN 403 не установлена.
+
+### Следующий шаг
+1. Дождаться результата Actions #298.
+2. При success развернуть сборку на сервере.
+3. Выполнить три отдельные попытки с одинаковыми id_file и token_movie:
+   - movie_route_test=A
+   - movie_route_test=B
+   - movie_route_test=C
+4. Сопоставить route-movie, network-movie-response, AllPlay control WebSocket frames, manifest status и последующие media responses.
+5. Не присылать полные URL, token_movie, Borth или другие секретные значения.
+
 ## Актуальное обновление — сквозной аудит CDN 403 и AllPlay/Lampac
 
 ### Текущие Git-состояния
