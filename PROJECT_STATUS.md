@@ -2,6 +2,54 @@
 
 Дата обновления: 2026-12-19
 
+## Актуальное обновление — 2026-12-19: Playwright lifecycle и Datavex diagnostics
+
+### Последний код
+- Репозиторий: smersh16/lampac-tizen-mods.
+- Ветка: fix/miragets-diag-lifecycle.
+- Последний кодовый commit: 5a7e3292c1fe0e85bd6a2371ddebd1d2657b7626.
+- Документация MirageTs синхронизирована с EXTINF seek, lifecycle cleanup, ping и fingerprint diagnostics.
+- Последний документальный commit на момент записи: WORK_LOG update 2b9453b2d520388489436d65708bdb33b6d8ef3e; PROJECT_STATUS обновляется этой записью.
+
+### Выполненные изменения
+- PlaywrightBrowser сохраняется как владелец активной player page; закрытие BrowserContext через Dispose добавлено при замене, ошибках и cleanup.
+- Создание/замена player session и idle cleanup сериализованы lifecycle SemaphoreSlim.
+- Сетевые callback и fallback привязаны к локальной странице сессии, не к изменяемому глобальному page.
+- Datavex ping request/response/failure логируется в основном player session и DatavexProbe; probe возвращает ping_events.
+- Добавлен browser-fingerprint: JS UA, navigator.platform, UA Client Hints, язык, screen/window размеры и DPR.
+- Диагностика 403 включает Origin/Referer только как scheme + authority; наличие Authorization/Cookie/Accepts-Controls/Authorizations — только boolean flags.
+- README больше не описывает старую формулу seek; документирована карта EXTINF и preroll до 4 секунд.
+
+### Проверки и CI
+- Ранее подтверждённый базовый HEAD 81ea7e829cc602d7f2b303a5b1bae3f1117fff9e имел успешный Actions #244.
+- Новые commits #245–#250 выявили ошибки патча:
+  - #245/#246: CS1503 — out discard затенён параметром события; исправлено типизированным out long в commit c50ec2e77a9518ea924368d32517a537740db5c3.
+  - #250: CS1010 и каскадные ошибки парсера из-за двойных кавычек внутри C# verbatim JS string; исправлено в commit 5a7e3292c1fe0e85bd6a2371ddebd1d2657b7626.
+- Actions #254 для последнего кодового SHA 5a7e3292 на момент обновления был queued; успешная сборка последнего кода НЕ подтверждена.
+- Actions #251–#253 относятся к предыдущим SHA до последнего исправления fingerprint-литерала.
+- CI workflow подтверждает компиляцию с checkout lampac-nextgen/lampac, но не runtime playback.
+
+### Неизвестное / ограничения
+- Runtime cleanup BrowserContext, timer, player A → player B не проверен.
+- Фактические интервалы и статусы Datavex ping не получены; не доказано, что ping является обязательным heartbeat.
+- Browser fingerprint и безопасные Origin/Referer поля для nginx 403 ещё не проверены на реальном запуске.
+- Причина CDN nginx 403 остаётся неустановленной.
+- CORS suppression и CDN header policy не менялись; Mirage.headers не менялся.
+- Upstream smersh16/lampac в этом этапе не изменялся.
+
+### Статусы
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: изменения Controller.cs и README опубликованы.
+- В ПРОЦЕССЕ: CI для SHA 5a7e3292 и последующих документальных commits.
+- НЕ ПРОВЕРЕНО: runtime cleanup, ping, fingerprint, CDN 403.
+- НЕ ПОДТВЕРЖДЕНО: связь ping с длительной паузой или CDN 403.
+
+### Следующий шаг
+1. Дождаться успешного Actions run на SHA 5a7e3292 или более позднем кодовом SHA; исправить любые оставшиеся ошибки.
+2. Развернуть сборку на Lampac и снять browser-fingerprint, datavex-ping и network-response-403.
+3. Сопоставить ping во время паузы/возобновления с ответами CDN.
+4. Только после runtime-данных решать, нужны ли изменения UA, заголовков или CORS policy.
+
+
 ## Актуальное обновление — 2026-12-19: анализ lampac_logs_6.txt
 
 - Последний подтверждённый commit рабочей ветки по стартовому логу ModuleRepository: `68e776fc3bc0b3dddb40d3be37a9c7e6d2d0bb19`. Этот commit только переименовывает локальные переменные в диагностике HTTP 403 (исправление CS0136); он не меняет сетевое поведение. В log6 модуль MirageTs успешно скомпилирован и загружен.
