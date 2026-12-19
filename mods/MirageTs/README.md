@@ -106,7 +106,7 @@ URI в HLS playlist, включая URI-атрибуты тегов, разре�
 - season-list, episode-list, movie-list, content-tpl — выбранная ветка данных, сезон/перевод, количество найденных и добавленных серий, итоговый тип шаблона, наличие url и stream. Значения токенов не выводятся.
 - video-request, video — факт входа в action, параметры маршрута без секретов, блокировка и запуск Playwright.
 - browser-fingerprint — фактические JS `navigator.userAgent`, `navigator.platform`, UA Client Hints, язык, размеры экрана/окна и DPR текущего Playwright page.
-- network-request, network-request-headers, network-response-headers, network-failed, network-movie-response, route-movie — запросы браузера, имена разрешённых заголовков без значений, ошибки транспорта, числовые ID исходного/целевого /movies path и безопасные признаки pnr/pnk/pnw/pnc без самих значений.
+- network-request, network-request-headers, network-response-headers, network-failed, network-movie-response, route-movie — запросы браузера, имена разрешённых заголовков без значений, ошибки транспорта, числовые ID исходного/целевого /movies path, имена корневых полей POST body и безопасные признаки Borth/pnr/pnk/pnw/pnc без самих значений.
 - network-response-403 — метаданные ответа и запроса; в response allowlist включён X-VD, Origin/Referer выводятся только как scheme + authority, Authorization/Cookie/custom-header выводятся только как признаки наличия, значения секретных заголовков не печатаются.
 - network-preflight — OPTIONS для userplay.live .m3u8/.m4s/.mp4: status, Access-Control-Request-Method/Headers и Access-Control-Allow-* без полного URL. Mirage не удаляет Accepts-Controls/Authorizations из HLS/media запросов; если они вызывают CORS preflight, OPTIONS считается штатной частью запроса и сохраняется для соответствия исходному AllPlay клиенту.
 - route-iframe, network-iframe-response, player-navigation, player-page-error, player-console, player-websocket — загрузка страницы/iframe, ошибки JavaScript и WS.
@@ -117,6 +117,23 @@ URI в HLS playlist, включая URI-атрибуты тегов, разре�
 - local-trans, local-ts, cache-wait, cache-seek — выдача локальных ресурсов и cache wait.
 
 Диагностика не выводит значения query string, токены, cookie, POST body, подписанные URL или полный upstream path. Для одного теста сохраните весь блок [Mirage] от index-request до ошибки, не только последние строки.
+
+### Контролируемый тест маршрута /movies
+
+Для проверки влияния подмены ID и транспорта временно доступны режимы `movie_route_test` у `/lite/mirage/video`:
+- `A` — исходный ID из запроса страницы, без переписывания URL, отправка через браузерный `route.ContinueAsync()`.
+- `B` — целевой `id_file`, URL переписывается, отправка через браузерный `route.ContinueAsync()`.
+- `C` — целевой `id_file`, текущая реализация через `route.FetchAsync()`.
+
+Режимы доступны только при `debug: true`, принудительно создают новую player session и не используют кешированную сессию. Выполняйте A, B и C отдельными запросами с одинаковыми `id_file` и `token_movie`; меняется только указанный фактор. Пример:
+
+```text
+/lite/mirage/video?id_file=TARGET_ID&token_movie=TOKEN_MOVIE&play=false&movie_route_test=A
+/lite/mirage/video?id_file=TARGET_ID&token_movie=TOKEN_MOVIE&play=false&movie_route_test=B
+/lite/mirage/video?id_file=TARGET_ID&token_movie=TOKEN_MOVIE&play=false&movie_route_test=C
+```
+
+Не публикуйте URL целиком: `token_movie` является секретным параметром. В журнале для /movies записываются только имена полей POST body, наличие/длина Borth, статус, корневые JSON-ключи и имена заголовков `Borth`/`pn` без значений. Обычный режим без `movie_route_test` не меняет поведение модуля.
 
 
 ## Диагностика входящего запроса Video
