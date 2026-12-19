@@ -1,5 +1,22 @@
 # PROJECT_STATUS
 
+## 2026-12-19 — Безопасное извлечение form-urlencoded POST field names
+
+- Кодовый commit: `af62c0fb35ecd808ef9ad6b0761fd4f49af79b82`.
+- `mods/MirageTs/Controller.cs`: `SafePostFieldNames` сохраняет прежний JSON parsing и дополнительно разбирает form-urlencoded через `HttpUtility.ParseQueryString`.
+- В диагностический результат включаются только декодированные и очищенные имена полей; значения не читаются для вывода. Дубликаты исключаются, вывод ограничен 32 именами.
+- Пустое/неподходящее тело остаётся `empty` или `non_json_body`; тело form-urlencoded без извлечённых имён обозначается `form_urlencoded_empty`.
+- Повторное чтение файла подтвердило blob SHA `6dd1f522dd06bcf0cc923c8f447726cebf9a52fd`.
+- GitHub Actions run `50500037934` для кодового commit был в состоянии `in_progress` на момент записи; шаг проверки JSON завершился success, сборка модулей ещё выполнялась.
+- Отдельный unit-test harness для этого метода в репозитории не обнаружен; ожидаемый пример `_ref=secret&audio=value&token=secret` должен дать только имена `_ref,audio,token`, но это не следует считать выполненным runtime-тестом.
+- B/C transport, request headers, UA, Borth, CDN policy и playback lifecycle не менялись.
+- Причина отсутствующих PNR/PNK/PNW/PNC и 403 остаётся не установленной.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: изменение parser отправлено в рабочую ветку; CI ожидал завершения.
+- ЗАПЛАНИРОВАНО: после успешной сборки снять runtime log штатного B с безопасными form field names, сопоставить с HAR, затем провести C на том же target ID.
+
+
 Дата обновления: 2026-12-19
 
 ## Текущий этап — контролируемый тест /movies A/B/C
