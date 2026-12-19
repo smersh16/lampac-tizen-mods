@@ -787,3 +787,21 @@ Runtime загрузил `fix/miragets-diag-lifecycle` HEAD `99e501414564af521a4
 - НЕ УСТАНОВЛЕНО: устранит ли это изменение token_decrypt/manifest 403.
 
 Следующий шаг: дождаться результата run 50503605639; при success развернуть commit ef36e12877e50cd710e25b388107bc6c2e2dc634 и снять runtime log без раскрытия токенов.
+
+
+## 2026-12-19 — Безопасная диагностика полей metadata API
+
+- Исходный HEAD перед изменением: `d8188463778dac395a19e24378bad006268adc29`; ветка `fix/miragets-diag-lifecycle`.
+- Повторная проверка HAR `smersh16/br/mirage/3kinogo-fun_clean.har` (blob `25ade23cb728860255e53a31bb595753b277d598`, 178 entries) подтвердила успешный исходный Kinogo HTML `GET /11364-ripli.html` и iframe Aport с `token` и `token_movie`. В этом HAR нет запросов к настроенному Mirage `init.apihost` и нет ответа его search API; поэтому структура `result.data` из HAR не восстанавливается.
+- В `Controller.cs` цепочка подтверждена: `search()` возвращает объект API `data`; `Index()` извлекает из него `token_movie`, затем вызывает `iframe(token_movie)`. Исходная HTML-страница фильма Kinogo текущим кодом не загружается.
+- Добавлен `SafeDataFieldSummary(JToken)`: диагностирует только имена верхнеуровневых полей и типы значений, а для имён, похожих на URL/link/iframe/slug/page/href/source, — только состояние/классификацию значения. Сами значения metadata, URL, токены и query не выводятся.
+- Диагностика добавлена в событие `index` после получения `result.data`; доступна при Mirage debug.
+- Кодовый commit: `e48d698adc6fe49f3a85c273a33c52735b4a4fcc`; Controller blob SHA: `00dbba6273f5c8eee4066490767db4cbf2d47edb`.
+- Повторное чтение GitHub подтвердило helper и вызов в `Index()`. GitHub Actions run `50504637240` обнаружен в состоянии queued; сборка ещё не подтверждена.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: анализ актуального HEAD, исходника, HAR и цепочки search → result.data → token_movie → iframe.
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: безопасная диагностика metadata добавлена и опубликована; ожидается CI.
+- НЕ УСТАНОВЛЕНО: содержит ли реальный API `result.data` canonical Kinogo URL/slug или иные данные для получения исходной страницы.
+
+Следующий шаг: дождаться CI для `e48d698`; после success развернуть этот commit, выполнить один запрос Mirage с debug и прислать свежий log. По `data_fields` и `url_field_candidates` установить, есть ли исходный URL; не публиковать metadata values или токены.
