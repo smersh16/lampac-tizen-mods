@@ -393,3 +393,22 @@ Git:
 
 Следующий шаг:
 Проверить CI актуального HEAD, затем проверить в Network для `.m4s`: один GET=200 без OPTIONS; Origin/Referer остались, Accepts-Controls/Authorizations отсутствуют.
+
+
+## Актуальное состояние — 2026-12-19: User-Agent Playwright синхронизирован с Chromium 159
+
+- В upstream-репозитории `smersh16/lampac`, файл `Shared/Services/HTTP/Http.cs`, обновлены общие константы:
+  - `Http.UserAgent`: Chrome/159.0.0.0.
+  - `Http.SecChUa`: `"Google Chrome";v="159", "Not/A)Brand";v="8", "Chromium";v="159"`.
+- Эти значения используются в `Chromium.baseContextOptions` через `UserAgent` и `defaultUaHeaders`; обновлены обе согласованные строки, а не только User-Agent.
+- Основание выбора версии: upstream `Directory.Packages.props` закрепляет `Microsoft.Playwright 1.65.2`; официальный `browsers.json` для Playwright v1.65.2 указывает Chromium `159.0.8154.6`. Это подтверждает соответствие версии Playwright-managed Chromium, но не доказывает версию фактически запущенного бинарника при заданном `chromium.executablePath` или системном fallback.
+- Код MirageTs и его CDN header policy не менялись.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: изменение опубликовано в `smersh16/lampac:main`, commit `d492d5adfc14773466333ac08c445b81341c1279`; файл повторно прочитан, обе константы имеют версию 159.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: diff содержит только две строки `Http.UserAgent` и `Http.SecChUa`.
+- НЕ ПРОВЕРЕНО: сборка/CI (для commit не обнаружены workflow runs или status checks), runtime фактический UA и browser.version на сервере.
+- НЕ ПОДТВЕРЖДЕНО: что nginx 403 в `lampac_logs_6.txt` был вызван Chrome 131; синхронизация устраняет известное несоответствие UA, но причинность требует повторного runtime-теста.
+
+Следующий шаг:
+После обновления Lampac проверить в runtime для того же сценария `890537`: фактические `User-Agent` и `sec-ch-ua` на manifest GET, а также `browser.Version`/версию исполняемого Chromium; затем сравнить результат manifest GET с прежним nginx 403.
