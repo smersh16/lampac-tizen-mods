@@ -676,3 +676,34 @@ B/C — наиболее полезное сравнение для оценки
 ### Следующий шаг
 
 Обновить модуль с этой ветки, перезапустить Lampac и выполнить обычный запрос MirageTs (без `movie_route_test`). В логах проверить `test_mode=normal; transport=browser_continue`, `rewrite_applied` и `target_path_id`; затем сопоставить `/movies` response keys, AllPlay control WebSocket и manifest status. Не публиковать секретные значения из логов.
+
+## 2026-12-19 — Runtime-анализ lampac_logs-9: штатный вариант B
+
+Источник: `smersh16/br/mirage/lampac_logs-9.txt`, blob SHA `271e9614afc4d1c2433a7364c5e1bf0f9e85e63d`.
+Runtime загрузил `fix/miragets-diag-lifecycle` HEAD `99e501414564af521a43532051a29dabc1a4d10d`; Controller blob SHA `6704b48dd20798fb41422bdee5379546ffdb65c6`. CI code commit `b9af94f79ed54cd17ddac013ba59a4ff3498b991` и branch HEAD завершился success.
+
+Подтверждено:
+- Четыре сессии работали с `movie_route_test=disabled`; во всех `transport=browser_continue`.
+- Две сессии переписывали source ID `890602` на target `890537` и `890593`; две сессии шли с `890602 -> 890602` без фактической замены ID.
+- Во всех четырёх случаях `/movies` вернул HTTP 200 и JSON с `hlsSource`, но без `pnr`, `pnk`, `pnw`; `pnc_count=0`.
+- Во всех четырёх сессиях AllPlay control WebSocket не обнаружен; зарегистрирован только `wss://echo.websocket.org/` с `allplay_control_candidate=False`.
+- В каждой сессии manifest endpoints на userplay.live, play-revers.live и reserve-stream.com отвечали HTTP 403. Плеер завершался `manifestLoadError`, исчерпанием mirror URL и timeout около 15 секунд; `/lite/mirage/video` возвращал 503.
+- После manifest 403 регистрировались отдельные POST fetch к API с nginx 403 и `X-VD: token_decrypt`. Это отдельный запрос, не HTTP-ответ manifest.
+
+Интерпретация:
+- B реально исполняется; сам `/movies` получил HTTP 200. Соседний `network-failed` нельзя считать доказательством отказа `/movies`: в логе есть отдельный POST, явно прерванный с `reason=excluded_endpoint`, а `/movies` отдельно подтверждён `network-movie-response; status=200`.
+- Одинаково неполная форма JSON наблюдается и при фактической замене ID, и при совпадающем source/target ID. Сам факт переписывания ID не объясняет отсутствие PNR-полей.
+- C в этом runtime не запускался; эквивалентность B и C не доказана.
+- `post_fields=non_json_body` вызван тем, что `SafePostFieldNames` разбирает только JSON. Form-urlencoded имена полей runtime пока неизвестны; значения полей логировать нельзя.
+- `X-VD: token_decrypt` относится к отдельному POST fetch после manifest 403. Конкретная первопричина пока не определена.
+
+Следующий шаг:
+- Добавить безопасное извлечение только имён полей form-urlencoded в `SafePostFieldNames`, затем сравнить с HAR.
+- После этого выполнить C на том же target ID для контролируемого B/C comparison.
+- Не менять параллельно UA, Borth, заголовки, CDN handling или playback logic.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: штатный B реально загружен и выполнен; `/movies` ответил 200, но playback не заработал.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: четыре сессии имеют одинаково неполный JSON; manifest 403 и последующий `token_decrypt` 403 воспроизводятся.
+- ЗАПЛАНИРОВАНО: безопасный parser form-urlencoded field names и контролируемый runtime C.
+- Причина отсутствующих PNR/PNK/PNW/PNC и 403 НЕ УСТАНОВЛЕНА.
