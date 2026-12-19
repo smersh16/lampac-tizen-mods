@@ -769,6 +769,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (System.IO.File.Exists(resource.CachePath))
                 return true;
 
+            if (sourcePage != null && !ReferenceEquals(page, sourcePage))
+            {
+                Diag("cache-fallback", $"failed; resource={resource.Id}; reason=stale_player_session; trigger={reason}", traceId);
+                return false;
+            }
             var currentPage = sourcePage ?? page;
             if (currentPage == null)
             {
@@ -1597,6 +1602,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 try
                 {
+                    if (!ReferenceEquals(page, sessionPage)) return;
                     if (IsDatavexPing(request.Url))
                     {
                         pingRequests[request] = Stopwatch.GetTimestamp();
@@ -1626,6 +1632,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 try
                 {
+                    if (!ReferenceEquals(page, sessionPage)) return;
                     if (IsDatavexPing(request.Url))
                     {
                         pingRequests.TryRemove(request, out long ignoredPingTimestamp);
@@ -1676,6 +1683,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 try
                 {
+                    if (!ReferenceEquals(page, sessionPage))
+                    {
+                        await route.AbortAsync().ConfigureAwait(false);
+                        return;
+                    }
                     if (init.debug && (route.Request.Url.Contains("datavex") || route.Request.Url.Contains("kinogo-fun") || route.Request.Url.Contains("/movies/")))
                         PlayerDiag("route", $"{route.Request.Method} {SafeEndpoint(route.Request.Url)} resource={route.Request.ResourceType}");
 
@@ -1797,6 +1809,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 try
                 {
+                    if (!ReferenceEquals(page, sessionPage)) return;
                     if (IsDatavexPing(response.Url))
                     {
                         pingRequests.TryRemove(response.Request, out long pingStarted);
