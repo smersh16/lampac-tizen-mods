@@ -752,7 +752,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             return 0;
 
         var safe = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        string[] allowed = { "accept", "accept-language", "origin", "referer", "user-agent" };
+        string[] allowed = { "accept", "accept-language", "authorization", "authorizations", "accepts-controls", "cache-control", "pragma", "priority", "origin", "referer", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user", "user-agent" };
         foreach (string name in allowed)
         {
             string value = source.FirstOrDefault(h => h.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
@@ -1731,7 +1731,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     {
                         int headerCount = RememberResourceRequestHeaders(registeredResource.Id, registeredResource.Url, request.Headers);
                         PlayerDiag("network-request-headers",
-                            $"resource={registeredResource.Id}; captured={headerCount > 0}; header_count={headerCount}; header_names={string.Join(",", request.Headers.Keys.Where(k => new[] { "accept", "accept-language", "origin", "referer", "user-agent" }.Contains(k, StringComparer.OrdinalIgnoreCase)))}");
+                            $"resource={registeredResource.Id}; captured={headerCount > 0}; header_count={headerCount}; header_names={string.Join(",", request.Headers.Keys.Where(k => new[] { "accept", "accept-language", "authorization", "authorizations", "accepts-controls", "origin", "referer", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "user-agent" }.Contains(k, StringComparer.OrdinalIgnoreCase)))}");
                     }
 
                     bool relevant = (request.Method == "POST" && request.Url.Contains("/movies/")) ||
@@ -2062,7 +2062,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     {
                         int headerCount = RememberResourceRequestHeaders(resource.Id, resource.Url, response.Request.Headers);
                         PlayerDiag("network-response-headers",
-                            $"resource={resource.Id}; captured={headerCount > 0}; header_count={headerCount}; header_names={string.Join(",", response.Request.Headers.Keys.Where(k => new[] { "accept", "accept-language", "origin", "referer", "user-agent" }.Contains(k, StringComparer.OrdinalIgnoreCase)))}");
+                            $"resource={resource.Id}; captured={headerCount > 0}; header_count={headerCount}; header_names={string.Join(",", response.Request.Headers.Keys.Where(k => new[] { "accept", "accept-language", "authorization", "authorizations", "accepts-controls", "origin", "referer", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "user-agent" }.Contains(k, StringComparer.OrdinalIgnoreCase)))}");
                     }
 
                     if (init.debug)
