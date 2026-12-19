@@ -646,3 +646,33 @@ B/C — наиболее полезное сравнение для оценки
 - Commit `9bedc20e0b35f0dbd97dc6c3b135368827bde6c2` добавляет CI build на push в любую ветку.
 - Точный текущий branch HEAD отдельно не установлен в этом сеансе.
 - Upstream `smersh16/lampac` не менялся.
+
+## 2026-12-19 — Вариант B назначен штатным транспортом MirageTs
+
+### Изменение
+
+- В `mods/MirageTs/Controller.cs` обычный режим (`movie_route_test` не задан) теперь переписывает завершающий ID `/movies/{id}` на `id_file` и передаёт запрос через `route.ContinueAsync(new RouteContinueOptions { Url = newUrl })`.
+- Диагностический вариант B использует тот же путь.
+- Вариант A оставлен без переписывания ID (`ContinueAsync()`).
+- Вариант C оставлен как прежний `Route.FetchAsync` с `FulfillAsync`.
+- Выбор A/B/C по-прежнему требует `debug=true`; без `movie_route_test` теперь применяется B.
+- POST body и исходные browser headers не модифицируются этим новым штатным путём. Другие заголовки, UA, Borth, CDN и playback logic не менялись.
+
+### Проверка
+
+- GitHub branch: `fix/miragets-diag-lifecycle`.
+- Commit: `b9af94f79ed54cd17ddac013ba59a4ff3498b991`.
+- `mods/MirageTs/Controller.cs` blob SHA: `6704b48dd20798fb41422bdee5379546ffdb65c6`.
+- Повторное чтение файла подтвердило, что `normal` и `B` вызывают browser Continue с переписанным URL, `A` — Continue без rewrite, `C` — FetchAsync.
+- Runtime на целевом сервере ещё не выполнялся. Причина прежних 403 не установлена.
+- CI для нового commit на момент записи не проверен.
+
+### Статус
+
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: изменение опубликовано в целевой ветке и повторно прочитано из GitHub.
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: сборка нового commit (ожидается CI).
+- ЗАПЛАНИРОВАНО: runtime-проверка нового штатного B на сервере.
+
+### Следующий шаг
+
+Обновить модуль с этой ветки, перезапустить Lampac и выполнить обычный запрос MirageTs (без `movie_route_test`). В логах проверить `test_mode=normal; transport=browser_continue`, `rewrite_applied` и `target_path_id`; затем сопоставить `/movies` response keys, AllPlay control WebSocket и manifest status. Не публиковать секретные значения из логов.
