@@ -2086,3 +2086,25 @@ Git:
 - README commit: 4fff3dd49d8e184ae866ffcf1588fae72efc60b3.
 - GitHub Actions #285 для code commit на момент записи выполняется.
 - Ранее CI #281 (a8bcbd32), #282 (b214a88b), #283 (608ad006) и #284 (8682b99e) завершились success.
+
+
+## 2026-12-19 — Уточнение manifest 403 по отсутствию preflight и усиление диагностики /movies
+
+### Новое сопоставление логов
+
+- Полный поиск по lampac_logs_6.txt дал ноль OPTIONS-запросов; при этом три GET .m3u8 к userplay.live, play-revers.live и reserve-stream.com реально отправлены и все получили 403.
+- log_site.txt содержит OPTIONS перед GET .m3u8; Access-Control-Request-Headers включает accepts-controls,authorizations, а последующий GET содержит оба заголовка.
+- Для свежей Playwright BrowserContext из log6 объяснение через ранее заполненный preflight cache маловероятно. В совокупности с отсутствием pnr/pnk/pnw/pnc в /movies response и отсутствием AllPlay control WS это сильное косвенное подтверждение, что failed manifest GET не отправлял AllPlay Accepts-Controls/Authorizations.
+- Наиболее вероятная причина немедленных manifest 403 для id_file=890537: неполная AllPlay auth config из /movies response приводит к отсутствию control/token state и нестандартных auth headers; CDN отклоняет manifest GET. Это ещё не абсолютное доказательство серверной причины, поскольку старый log6 не сохранял headers failed GET и body nginx не содержит код причины.
+- A/B тесты Origin/Referer не закрывали необходимость Accepts-Controls/Authorizations для .m3u8. Их нельзя использовать для исключения этих заголовков на manifest.
+- Для segment_index=29 в log4 исходная причина отдельно не установлена. Mirage ранее имел XHR hook, удалявший AllPlay custom headers на .m4s; он удалён в commit 0317da60. Fallback allowlist расширен в a8bcbd32. Эти изменения восстанавливают fidelity исходного клиента, но не доказывают, что именно suppression вызвал исторический 403 segment 29.
+
+### Дополнительные изменения диагностики
+
+- network-preflight расширен с только .m4s на userplay.live .m3u8/.m4s/.mp4, чтобы видеть OPTIONS перед manifest и init GET.
+- JsonShape теперь отдельно фиксирует pnr_present, pnk_present, pnw_present и pnc_count без значений.
+- route-movie теперь логирует numeric source_path_id, target_path_id и rewrite_applied; полный URL/токены не выводятся.
+- Code commit: 079f34cb9c62ffab42bd43d5e64ce5b7b720e4a1 — CI #289 success.
+- Code commit: da085b9269463ee6a1f272569f2c22fc86942027 — CI ожидает запуска/завершения на момент записи.
+- README commit: f772f4d6fdfde32a1e6055e4fbee5708fd67ac79.
+- Предыдущий code commit 0317da606d2f66aa08e9d54977ee3a7ac70516e6 прошёл CI #285 success.
