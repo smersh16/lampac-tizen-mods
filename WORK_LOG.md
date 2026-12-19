@@ -2465,3 +2465,43 @@ Runtime загрузил `fix/miragets-diag-lifecycle` HEAD `99e501414564af521a4
 - Причина отсутствующих PNR/PNK/PNW/PNC и 403 НЕ УСТАНОВЛЕНА.
 
 Изменённые файлы: только `PROJECT_STATUS.md` и `WORK_LOG.md`; код не менялся.
+
+## 2026-12-19 — Runtime-анализ lampac_logs-10: проверка form-urlencoded parser и штатного B
+
+Источник: smersh16/br/mirage/lampac_logs-10.txt, blob SHA 43e3e9cfd905fecd82ea7f84355891124f445758.
+
+Git и CI:
+- Рабочая ветка: fix/miragets-diag-lifecycle.
+- Runtime и GitHub branch ref подтверждают HEAD 627adeabe74fe80b96f57292e061f0741d89f014.
+- mods/MirageTs/Controller.cs содержит SafePostFieldNames с HttpUtility.ParseQueryString; диагностируются только очищенные имена, значения не выводятся.
+- GitHub Actions для push commit 627adeabe74fe80b96f57292e061f0741d89f014: build success.
+
+Подтверждено в log10:
+- Три player-сессии; все работали в штатном режиме movie_route_test=disabled, test_mode=normal, transport=browser_continue. C не запускался.
+- Во всех трёх route-movie событиях безопасно выведены имена form-urlencoded полей: token,av1,autoplay,_ref,lid,audio,subtitle. Значения не логировались.
+- Имена совпадают с первым POST в успешном Kinogo HAR. В HAR для последующих POST отсутствовали audio/subtitle, но log10 показывает только начальный POST каждой сессии; оснований объявлять это несовпадением нет.
+- Все три /movies ответа: HTTP 200, JSON, hlsSource присутствует; pnr/pnk/pnw отсутствуют, pnc_count=0. Корневые JSON keys одинаковы: skipTime,removeTime,hlsSource,tracks,hasEmbeddedAds,type,autoplay,time.
+- Во всех трёх сессиях AllPlay control WebSocket не обнаружен; единственный зарегистрированный WS — echo.websocket.org, не AllPlay.
+- Все три manifest mirror попытки в каждой сессии вернули HTTP 403; плеер зафиксировал manifestLoadError и исчерпание manifest URLs.
+- Последующие отдельные POST fetch получили nginx 403 с X-VD: token_decrypt. Не смешивать их с /movies POST и manifest GET.
+- Отдельные network-failed POST не доказывают отказ /movies: последний имеет отдельное network-movie-response; status=200.
+
+Выводы:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: безопасный form-urlencoded parser работает на реальном запросе; выводит только имена.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: runtime B воспроизводит HTTP 200 с неполным JSON и manifest 403.
+- Набор form field names соответствует первому успешному HAR POST; это не подтверждает совпадение значений, подписей или всех заголовков, которые не сравнивались.
+- Отсутствие PNR-полей не объясняется несовпадением имён полей по доступным данным.
+- Точная причина token_decrypt, CDN manifest 403 и отсутствия AllPlay control WS не установлена.
+
+Изменённые файлы:
+- Только PROJECT_STATUS.md и WORK_LOG.md в этом документальном этапе.
+
+Следующий шаг:
+- Запустить вариант C на том же id_file=890537 и том же token_movie, что использовались в B-сравнении; debug должен быть включён.
+- Проверить активацию по query_keys и test_mode=C; transport=fetch, затем сопоставить field names, /movies JSON flags, AllPlay WS и manifest status.
+- Не менять одновременно другие параметры.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: разбор log10, parser runtime и CI build.
+- ЗАПЛАНИРОВАНО: контролируемый runtime C.
+- НЕ УСТАНОВЛЕНО: первопричины 403 и отсутствующих PNR/AllPlay данных.
