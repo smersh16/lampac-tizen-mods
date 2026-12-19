@@ -2000,3 +2000,16 @@ Git:
 - /ws/ — control channel для обновления auxiliary edge/playlist auth state в исследованном AllPlay bundle. Реальные config_update frames в текущей Mirage player session ещё не наблюдались.
 - api.datavex.ws/ping/ нельзя отождествлять с AllPlay control WebSocket; его необходимость и роль не установлены.
 - Связь конкретного Kinogo-fun iframe с сохранённым AllPlay bundle должна быть подтверждена фактическим runtime WS URL/script Initiator.
+
+
+## Дополнение — удержание player session по control-channel активности и /events
+
+- Предыдущий idle timer обновлял lastreq только в WaitCacheFile. При длительной паузе локальных сегментных запросов он мог закрыть BrowserContext даже при продолжающейся активности upstream ping/AllPlay WebSocket.
+- Добавлен TouchPlayerSession: время последней активности обновляется при запросах активной page и при отправке/получении AllPlay control WebSocket frames. Пятиминутный idle cleanup теперь срабатывает после отсутствия сетевой/control-channel активности, а не только после отсутствия локальных сегментов.
+- Добавлена безопасная диагностика POST /events для host family allarknow.online: извлекаются только event_type, since, currentTime, paused, pauseDurationMs; ответ логирует status и Content-Type. POST body целиком, token, manifest URL и прочие поля не выводятся.
+- Это позволяет сопоставить длительные pause/resume события с control-channel frames и ping, а также не закрывать страницу, пока канал реально активен. Если ping/WS frames не продолжаются, таймер всё равно закроет неактивную сессию через 5 минут.
+- Code commit с AllPlay WS frame diagnostics: 6ca9eee321fdc8cd69b453756a94bcac83d4cc69.
+- Code commit с TouchPlayerSession и безопасной /events сводкой: b0f9a8178b2df5c8febd42add0e8982697c9c6bb.
+- README commit: a34836a9d05530db4ee7ca8f36c4f51f6938b494.
+- CI для 6ca9eee3 и последующих изменений b0f9a817 на момент записи ещё не завершён; runtime idle/ping/WS проверка не выполнялась.
+- Граница: обновление lastreq доказывает только наличие сетевой/WS активности, но не валидность HLS token и не успешную авторизацию CDN. Это подтверждается только config_update frame и последующим успешным media GET.
