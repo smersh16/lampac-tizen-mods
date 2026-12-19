@@ -10,9 +10,9 @@
 - Рабочий репозиторий: smersh16/lampac-tizen-mods.
 - Ветка: fix/miragets-diag-lifecycle.
 - Исходный подтверждённый HEAD перед этапом: e2a9914be95ec07102e05cb5d12eb9487ef72c33.
-- Кодовые commits этапа: 3c68d597349b07e8c4bf8c1b9233e9b7fa8d4c36 и 12a8aee2d878a25a676e19ecd673560920578ae7.
+- Кодовые commits этапа: 3c68d597349b07e8c4bf8c1b9233e9b7fa8d4c36, 12a8aee2d878a25a676e19ecd673560920578ae7 и исправление компиляции 48759e7923f89acbfcd0f70bc449b19f742d5266.
 - README модуля: 0b3356488aa26536d98e5e3181714bc44dfdc947.
-- WORK_LOG: b99cd0d5ff762b9cfeafda35c13df1a4a5c92e23.
+- Последний WORK_LOG: af354829c36dfc6b765cf6d9a42f40cf98717623.
 - Upstream smersh16/lampac не изменялся.
 
 ### Выполнено
@@ -26,9 +26,9 @@
 - README MirageTs и WORK_LOG дополнены инструкцией и описанием эксперимента.
 
 ### Проверки и фактический статус
-- GitHub Actions #297 для первичной реализации и #298 для актуального кода запущены.
-- На последней проверке #298: checkout, setup .NET и Check JSON — success; Build every module — in_progress.
-- Следовательно, компиляция актуального кода пока НЕ ПОДТВЕРЖДЕНА.
+- GitHub Actions #298 для commit 12a8aee2 завершился failure: CS8076/CS8361 в двух interpolated strings; ошибка исправлена в commit 48759e79.
+- GitHub Actions #302 для исправленного commit 48759e79 поставлен в очередь; его результат ещё не получен.
+- Поэтому компиляция актуального кода пока НЕ ПОДТВЕРЖДЕНА.
 - Runtime A/B/C ещё не запускался.
 - Точная причина CDN 403 не установлена.
 
