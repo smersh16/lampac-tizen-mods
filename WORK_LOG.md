@@ -1,5 +1,46 @@
 # WORK_LOG
 
+## 2026-12-19 — Безопасное извлечение form-urlencoded POST field names
+
+Цель:
+- Получить имена полей POST /movies из runtime log, чтобы сравнить реальный запрос Mirage с успешным Kinogo HAR, не раскрывая секретные значения.
+
+Выполнено:
+- В `mods/MirageTs/Controller.cs` расширен `SafePostFieldNames`: после прежней попытки JSON parsing выполняется разбор form-urlencoded через `HttpUtility.ParseQueryString`.
+- В лог выводятся только нормализованные имена полей; значения не форматируются и не выводятся.
+- Имена очищаются регулярным выражением до `A-Z a-z 0-9 _ -`, дубликаты удаляются без учёта регистра, максимум 32 поля.
+- Изменение изолировано: transport B/C, headers, UA, Borth, CDN и player lifecycle не менялись.
+
+Изменённые файлы:
+- `mods/MirageTs/Controller.cs`.
+
+Команды и проверки:
+- Проверен branch HEAD до изменения: `7c7c015588162f2fe4dd35daf9f775cb4343b6be`.
+- Controller до изменения blob SHA: `6704b48dd20798fb41422bdee5379546ffdb65c6`.
+- GitHub update_file создал commit `af62c0fb35ecd808ef9ad6b0761fd4f49af79b82`.
+- Повторное чтение Controller подтвердило blob SHA `6dd1f522dd06bcf0cc923c8f447726cebf9a52fd` и новый parser.
+- Workflow run `50500037934` был `in_progress`: JSON validation завершилась success, Build every module ещё выполнялся.
+- Отдельный unit-test harness для метода не обнаружен; пример urlencoded тела проверен как ожидаемый контракт, но не как исполненный C# unit-test.
+
+Фактические результаты:
+- Parser теперь способен извлекать имена form-urlencoded полей, не добавляя значения к диагностической строке.
+- Фактический набор runtime POST field names ещё не получен; сравнение с HAR не выполнено.
+
+Обнаруженные проблемы:
+- CI для кодового commit на момент записи ещё не завершился.
+- Причина отсутствующих PNR/PNK/PNW/PNC и 403 не установлена.
+
+Принятые решения:
+- Не менять другие параметры запроса или playback logic.
+- Сначала получить безопасные field names штатного B и сопоставить их с HAR; затем выполнить C с тем же target ID.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: parser изменение отправлено; сборка ожидала завершения.
+- ЗАПЛАНИРОВАНО: runtime B field-name capture и затем controlled C.
+
+Коммит: `af62c0fb35ecd808ef9ad6b0761fd4f49af79b82`.
+
+
 ## 2026-12-17 — Фиксация результатов исследования Kinogo-fun для MirageTs
 
 **Цель:** сохранить проверенные наблюдения, текущие ограничения и следующий обоснованный шаг интеграции Kinogo-fun в `MirageTs`.
