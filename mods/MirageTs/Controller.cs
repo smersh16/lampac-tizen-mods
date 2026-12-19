@@ -27,7 +27,9 @@ namespace Mirage;
 public class MirageController : BaseOnlineController<ModuleConf>
 {
     static IPage page;
+    static PlaywrightBrowser playerBrowser;
     static Timer timer;
+    static readonly SemaphoreSlim playerLifecycleLock = new(1, 1);
     static (string hls, long id_file, string token_movie, int lastseek, DateTime lastreq) curenthsl = new();
     static object locker = new();
     static readonly object seekLocker = new();
@@ -101,6 +103,17 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return result;
     }
 
+    static bool IsDatavexPing(string value)
+    {
+        try
+        {
+            var uri = new Uri(value);
+            return uri.Host.Equals("api.datavex.ws", StringComparison.OrdinalIgnoreCase) &&
+                uri.AbsolutePath.TrimEnd('/').Equals("/ping", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
     static string SafeEndpoint(string value)
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
@@ -123,26 +136,40 @@ public class MirageController : BaseOnlineController<ModuleConf>
         Directory.CreateDirectory("cache/mirage");
         CoreInit.conf.WAF.limit_map.Insert(0, new WafLimitRootMap("^/lite/mirage/(trans|ts)/", new WafLimitMap { limit = 1000, second = 1 }));
 
-        timer = new Timer(_ =>
-        {
-            if (page != null && DateTime.Now.AddMinutes(-5) > curenthsl.lastreq)
-            {
-                try
-                {
-                    page.CloseAsync();
-                    page = null;
-                    curenthsl = default;
-                    lock (seekLocker) lastSeekAt = DateTime.MinValue;
+        timer = new Timer(_ => _ = CleanupIdlePlayerAsync(), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(1));
+    }
 
-                    MirageResourceCache.Clear();
-                    resourceFallbackHeaders.Clear();
-                    resourceFallbackSessionHeaders.Clear();
-                    resourceFallbackTasks.Clear();
-                    resourceSeekPositions.Clear();
-                }
-                catch { }
+    static async Task CleanupIdlePlayerAsync()
+    {
+        try
+        {
+            await playerLifecycleLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                bool idle;
+                lock (locker)
+                    idle = page != null && DateTime.Now.AddMinutes(-5) > curenthsl.lastreq;
+                if (!idle) return;
+
+                var idlePage = page;
+                var idleBrowser = playerBrowser;
+                page = null;
+                playerBrowser = null;
+                curenthsl = default;
+                curentUhd = false;
+                lock (seekLocker) lastSeekAt = DateTime.MinValue;
+                MirageResourceCache.Clear();
+                resourceFallbackHeaders.Clear();
+                resourceFallbackSessionHeaders.Clear();
+                resourceFallbackTasks.Clear();
+                resourceSeekPositions.Clear();
+
+                try { if (idlePage != null) await idlePage.CloseAsync().ConfigureAwait(false); } catch { }
+                try { idleBrowser?.Dispose(); } catch { }
             }
-        }, null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(1));
+            finally { playerLifecycleLock.Release(); }
+        }
+        catch { }
     }
 
     public MirageController() : base(ModInit.conf)
@@ -559,22 +586,27 @@ public class MirageController : BaseOnlineController<ModuleConf>
         }
 
         string hls = null;
-
-        if (curenthsl.id_file == id_file && curenthsl.token_movie == token_movie && curentUhd == uhd)
+        await playerLifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            hls = curenthsl.hls;
-            Diag("video", "reusing cached player session");
-        }
-        else
-        {
-            Diag("video", "starting Playwright player");
-            hls = await goMovie($"{init.linkhost}/?token_movie={token_movie}&token={init.token}", id_file, uhd, traceId);
-            if (hls == null) { Diag("video", "failed: player did not capture HLS"); return OnError(); }
-            Diag("video", "player returned HLS");
+            if (curenthsl.id_file == id_file && curenthsl.token_movie == token_movie && curentUhd == uhd && page != null)
+            {
+                hls = curenthsl.hls;
+                Diag("video", "reusing cached player session");
+            }
+            else
+            {
+                Diag("video", "starting Playwright player");
+                hls = await goMovie($"{init.linkhost}/?token_movie={token_movie}&token={init.token}", id_file, uhd, traceId);
+                if (hls == null) { Diag("video", "failed: player did not capture HLS"); return OnError(); }
+                Diag("video", "player returned HLS");
 
-            curenthsl = (hls, id_file, token_movie, 0, DateTime.Now);
-            curentUhd = uhd;
+                lock (locker)
+                    curenthsl = (hls, id_file, token_movie, 0, DateTime.Now);
+                curentUhd = uhd;
+            }
         }
+        finally { playerLifecycleLock.Release(); }
 
         if (useTs)
             hls = hls.Replace("/lite/mirage/trans/", "/lite/mirage/ts/");
@@ -803,7 +835,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     /// <summary>Ждёт появления ресурса, захваченного Playwright, при необходимости перематывая плеер.</summary>
     async Task<string> WaitCacheFile(string resourceId)
     {
-        curenthsl.lastreq = DateTime.Now;
+        lock (locker) curenthsl.lastreq = DateTime.Now;
         var sw = Stopwatch.StartNew();
         if (!MirageResourceCache.TryGet(resourceId, out var resource))
         {
@@ -1304,21 +1336,52 @@ public class MirageController : BaseOnlineController<ModuleConf>
         void ProbeDiagException(string stage, Exception ex) => DiagException(stage, ex, traceId);
 
         var responses = new List<JObject>();
+        var pingEvents = new List<JObject>();
+        var pingRequests = new ConcurrentDictionary<IRequest, long>();
+        var probeTimer = Stopwatch.StartNew();
         IPage probePage = null;
+        PlaywrightBrowser browser = null;
 
         try
         {
             ProbeDiag("datavex-probe", $"start; embed_id={id}");
-            var browser = new PlaywrightBrowser();
+            browser = new PlaywrightBrowser();
             probePage = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
             ProbeDiag("datavex-probe", $"page_created={probePage != null}");
             if (probePage == null)
                 return StatusCode(503);
 
+            probePage.Request += (_, request) =>
+            {
+                if (!IsDatavexPing(request.Url)) return;
+                long started = Stopwatch.GetTimestamp();
+                pingRequests[request] = started;
+                lock (pingEvents)
+                    pingEvents.Add(new JObject { ["event"] = "request", ["method"] = request.Method, ["at_ms"] = probeTimer.ElapsedMilliseconds });
+                ProbeDiag("datavex-ping", $"request; method={request.Method}; at_ms={probeTimer.ElapsedMilliseconds}");
+            };
+            probePage.RequestFailed += (_, request) =>
+            {
+                if (!IsDatavexPing(request.Url)) return;
+                pingRequests.TryRemove(request, out _);
+                lock (pingEvents)
+                    pingEvents.Add(new JObject { ["event"] = "failed", ["method"] = request.Method, ["failure"] = SafeDiagnosticText(request.Failure), ["at_ms"] = probeTimer.ElapsedMilliseconds });
+                ProbeDiag("datavex-ping", $"failed; method={request.Method}; failure={SafeDiagnosticText(request.Failure)}");
+            };
             probePage.Response += (sender, response) =>
             {
                 try
                 {
+                    if (IsDatavexPing(response.Url))
+                    {
+                        pingRequests.TryRemove(response.Request, out long started);
+                        long duration = started > 0 ? (long)((Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency) : -1;
+                        string pingType = response.Headers.TryGetValue("content-type", out var pingCt) ? pingCt : string.Empty;
+                        lock (pingEvents)
+                            pingEvents.Add(new JObject { ["event"] = "response", ["method"] = response.Request.Method, ["status"] = response.Status, ["duration_ms"] = duration, ["content_type"] = pingType, ["at_ms"] = probeTimer.ElapsedMilliseconds });
+                        ProbeDiag("datavex-ping", $"response; method={response.Request.Method}; status={response.Status}; duration_ms={duration}; content_type={pingType}");
+                        return;
+                    }
                     var uri = new Uri(response.Url);
                     string contentType = response.Headers.TryGetValue("content-type", out var ct) ? ct : string.Empty;
                     string path = uri.AbsolutePath.ToLowerInvariant();
@@ -1365,11 +1428,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
             lock (responses)
                 result = new JArray(responses);
 
-            ProbeDiag("datavex-probe", $"completed; media_responses={result.Count}");
+            JArray pingResult;
+            lock (pingEvents) pingResult = new JArray(pingEvents);
+            ProbeDiag("datavex-probe", $"completed; media_responses={result.Count}; ping_events={pingResult.Count}");
             return Content(new JObject
             {
                 ["embed_id"] = id,
                 ["media_responses"] = result,
+                ["ping_events"] = pingResult,
                 ["note"] = "Диагностика фиксирует только метаданные ответов; URL и токены не сохраняются."
             }.ToString(Formatting.None), "application/json");
         }
@@ -1384,6 +1450,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 try { await probePage.CloseAsync().ConfigureAwait(false); } catch { }
             }
+            try { browser?.Dispose(); } catch { }
         }
     }
     #endregion
@@ -1435,6 +1502,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         void PlayerDiagException(string stage, Exception ex) => DiagException(stage, ex, traceId);
 
         var movieStarted = Stopwatch.StartNew();
+        PlaywrightBrowser browser = null;
         PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; endpoint={SafeEndpoint(uri)}");
         try
         {
@@ -1444,15 +1512,19 @@ public class MirageController : BaseOnlineController<ModuleConf>
             curentUhd = false;
             PlayerDiag("player-session", "invalidated; reason=replacement");
 
-            var browser = new PlaywrightBrowser();
-
-            if (page != null)
+            var previousPage = page;
+            var previousBrowser = playerBrowser;
+            page = null;
+            playerBrowser = null;
+            if (previousPage != null)
             {
-                var previousPage = page;
-                await previousPage.CloseAsync();
-                if (ReferenceEquals(page, previousPage))
-                    page = null;
+                try { await previousPage.CloseAsync().ConfigureAwait(false); }
+                catch (Exception closeEx) { PlayerDiagException("player-close", closeEx); }
             }
+            try { previousBrowser?.Dispose(); }
+            catch (Exception disposeEx) { PlayerDiagException("player-dispose", disposeEx); }
+
+            browser = new PlaywrightBrowser();
 
             MirageResourceCache.Clear();
             resourceFallbackHeaders.Clear();
@@ -1462,14 +1534,27 @@ public class MirageController : BaseOnlineController<ModuleConf>
             lock (seekLocker) lastSeekAt = DateTime.MinValue;
 
             page = await browser.NewPageAsync(init.plugin, proxy: proxy_data, keepopen: false).ConfigureAwait(false);
-            if (page == null) { PlayerDiag("player", "page creation failed"); return default; }
+            if (page == null)
+            {
+                browser.Dispose();
+                browser = null;
+                PlayerDiag("player", "page creation failed");
+                return default;
+            }
+            playerBrowser = browser;
             PlayerDiag("player", "page created");
             int requestEvents = 0, requestFailures = 0, mediaResponses = 0, capturedResources = 0, moviePostResponses = 0;
+            var pingRequests = new ConcurrentDictionary<IRequest, long>();
 
             page.Request += (_, request) =>
             {
                 try
                 {
+                    if (IsDatavexPing(request.Url))
+                    {
+                        pingRequests[request] = Stopwatch.GetTimestamp();
+                        PlayerDiag("datavex-ping", $"request; method={request.Method}; endpoint=api.datavex.ws/ping; at={DateTimeOffset.UtcNow:O}");
+                    }
                     if (request.Method == "GET" &&
                         MirageResourceCache.TryGetByUrl(request.Url, out var registeredResource))
                     {
@@ -1494,6 +1579,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 try
                 {
+                    if (IsDatavexPing(request.Url))
+                    {
+                        pingRequests.TryRemove(request, out _);
+                        PlayerDiag("datavex-ping", $"failed; method={request.Method}; failure={SafeDiagnosticText(request.Failure)}; at={DateTimeOffset.UtcNow:O}");
+                    }
                     bool relevant = (request.Method == "POST" && request.Url.Contains("/movies/")) ||
                         request.Url.Contains("token_movie=") ||
                         request.Url.StartsWith("ws", StringComparison.OrdinalIgnoreCase) ||
@@ -1660,6 +1750,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 try
                 {
+                    if (IsDatavexPing(response.Url))
+                    {
+                        pingRequests.TryRemove(response.Request, out long pingStarted);
+                        long pingDuration = pingStarted > 0 ? (long)((Stopwatch.GetTimestamp() - pingStarted) * 1000.0 / Stopwatch.Frequency) : -1;
+                        string pingType = response.Headers.TryGetValue("content-type", out var pingCt) ? pingCt : string.Empty;
+                        PlayerDiag("datavex-ping", $"response; method={response.Request.Method}; status={response.Status}; duration_ms={pingDuration}; content_type={pingType}; at={DateTimeOffset.UtcNow:O}");
+                        return;
+                    }
                     if (response.Request.Method == "POST" && response.Url.Contains("/movies/"))
                     {
                         Interlocked.Increment(ref moviePostResponses);
@@ -1853,13 +1951,15 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 PlayerDiag("player", $"timeout; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}; page_url={SafeEndpoint(page?.Url)}");
                 var failedPage = page;
+                if (ReferenceEquals(page, failedPage)) page = null;
+                if (ReferenceEquals(playerBrowser, browser)) playerBrowser = null;
                 if (failedPage != null)
                 {
-                    try { await failedPage.CloseAsync(); }
+                    try { await failedPage.CloseAsync().ConfigureAwait(false); }
                     catch (Exception closeEx) { PlayerDiagException("player-close", closeEx); }
-                    if (ReferenceEquals(page, failedPage))
-                        page = null;
                 }
+                try { browser?.Dispose(); } catch (Exception disposeEx) { PlayerDiagException("player-dispose", disposeEx); }
+                browser = null;
                 curenthsl = default;
                 curentUhd = false;
                 MirageResourceCache.Clear();
@@ -1875,6 +1975,18 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (string.IsNullOrEmpty(masterResourceId))
             {
                 PlayerDiag("player", "failed; first_segment_seen=true; playlist_not_captured");
+                var incompletePage = page;
+                if (ReferenceEquals(page, incompletePage)) page = null;
+                if (ReferenceEquals(playerBrowser, browser)) playerBrowser = null;
+                try { if (incompletePage != null) await incompletePage.CloseAsync().ConfigureAwait(false); } catch { }
+                try { browser?.Dispose(); } catch { }
+                browser = null;
+                curentUhd = false;
+                MirageResourceCache.Clear();
+                resourceFallbackHeaders.Clear();
+                resourceFallbackSessionHeaders.Clear();
+                resourceFallbackTasks.Clear();
+                resourceSeekPositions.Clear();
                 return default;
             }
             return $"{host}/lite/mirage/trans/{masterResourceId}";
@@ -1883,13 +1995,15 @@ public class MirageController : BaseOnlineController<ModuleConf>
         {
             PlayerDiagException("player", ex);
             var failedPage = page;
+            if (ReferenceEquals(page, failedPage)) page = null;
+            if (ReferenceEquals(playerBrowser, browser)) playerBrowser = null;
             if (failedPage != null)
             {
-                try { await failedPage.CloseAsync(); }
+                try { await failedPage.CloseAsync().ConfigureAwait(false); }
                 catch (Exception closeEx) { PlayerDiagException("player-close", closeEx); }
-                if (ReferenceEquals(page, failedPage))
-                    page = null;
             }
+            try { browser?.Dispose(); } catch (Exception disposeEx) { PlayerDiagException("player-dispose", disposeEx); }
+            browser = null;
             curenthsl = default;
             curentUhd = false;
             MirageResourceCache.Clear();
