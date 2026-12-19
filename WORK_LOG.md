@@ -2021,3 +2021,12 @@ Git:
 - Это подтверждает компиляцию TouchPlayerSession, обновления idle timestamp по Request/WS frames и безопасной сводки POST /events.
 - Следующий code commit fca43fc377c299519e63c4d526e40f2809176f6d добавил отдельную диагностику OPTIONS preflight для userplay.live .m4s и X-VD в allowlist 403 response headers. CI #275 для него ещё выполняется.
 - Последний README commit 47157224b0f139a8e39ce1786eb0f5295c530d65 документирует network-preflight; его CI #276 ожидает выполнения.
+
+
+## Дополнение — подтверждение сборки preflight / X-VD diagnostics
+
+- GitHub Actions #275 завершился success на последнем кодовом commit fca43fc377c299519e63c4d526e40f2809176f6d.
+- Build every module: Build succeeded, 0 Error(s); workflow завершился success.
+- Подтверждена компиляция безопасного OPTIONS preflight логирования для userplay.live .m4s и включения X-VD в allowlist 403 response headers.
+- Последующие изменения были только документационными; код после fca43fc не менялся.
+- Runtime CORS/preflight и повторный 403 на CDN ещё не проверены — нужен запуск обновлённого модуля и новый лог.
