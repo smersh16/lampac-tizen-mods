@@ -2030,3 +2030,47 @@ Git:
 - Подтверждена компиляция безопасного OPTIONS preflight логирования для userplay.live .m4s и включения X-VD в allowlist 403 response headers.
 - Последующие изменения были только документационными; код после fca43fc не менялся.
 - Runtime CORS/preflight и повторный 403 на CDN ещё не проверены — нужен запуск обновлённого модуля и новый лог.
+
+
+## 2026-12-19 — Повторный сквозной аудит причины CDN 403 (AllPlay ↔ MirageTs ↔ Lampac)
+
+### Подтверждённые наблюдения
+
+- lampac_logs-4.txt: успешная сессия id_file=890571 получала /movies JSON с корневыми полями pnr/pnk/pnw/pnc и открывала WebSocket на aport-as.allarknow.online. Master/media playlist, init и сегменты первоначально загружались успешно. Позднее конкретный .m4s для segment_index=29 получил 403 и в прямом browser GET, и в fallback. Команда seek была отправлена уже после первого fallback 403; следовательно, seek не вызвал исходный отказ.
+- В той же серии id_file=890537: ответ /movies содержал hlsSource, но не содержал pnr/pnk/pnw/pnc. Вместо control WebSocket наблюдалось соединение с echo.websocket.org, строка которого присутствует в AllPlay bundle как отдельный hardcoded endpoint. Все три manifest URL (userplay, play-revers, reserve-stream) получили 403.
+- lampac_logs_6.txt повторяет для id_file=890537 тот же профиль: /movies HTTP 200 и hlsSource, затем три manifest GET с nginx 403, без X-VD: origin_mismatch; это не downstream cache-wait/fallback ошибка.
+- log_site.txt содержит реальные исходные GET .m3u8 и .m4s с Origin, Referer, Accepts-Controls, Authorizations, UA и Client Hints. Следовательно, нестандартные заголовки присутствуют не только на .m4s, но и на .m3u8 в этом пользовательском capture.
+- Ранее проведённые A/B тесты изолировали Origin/Referer и дополнительные заголовки для конкретных media/init ресурсов. Их результат нельзя автоматически распространять на master/media playlist: отдельной матрицы Accepts-Controls/Authorizations для .m3u8 не было.
+- AllPlay bundle использует getStreamToken/waitStreamToken; config_update с edge_hash обновляет edge/playlist token state и TTL. /events — отдельная очередь playback telemetry, не источник hlsSource или WS token refresh.
+- events.txt показывает playback telemetry после длительной паузы; она не содержит HTTP status CDN GET и сама по себе не доказывает, что конкретный manifest/segment был принят.
+- Datavex api.datavex.ws/ping/ относится к отдельному embed/probe path. Его нельзя объединять с AllPlay aport-as.../ws или /events как одну цепочку авторизации userplay CDN.
+
+### Сквозной анализ Lampac
+
+- BaseOnlineController.proxy использует ProxyManager.Get(), а ProxyManager.Get() возвращает BaseGet().proxy; proxy_data также получает BaseGet().data. При обычной конфигурации это один и тот же выбранный proxy. Само разделение httpHydra/Playwright не доказывает разные egress IP. Если включён RCH, httpHydra получает rch, тогда как Playwright NewPageAsync использует proxy tuple; фактическое состояние RCH в пользовательском конфиге неизвестно.
+- /movies/{id} вызывается внутри Playwright route и сохраняет исходные POST body/headers; Mirage заменяет numeric ID на выбранный id_file. Ответ JSON передаётся странице без изменения содержимого. В логах не сохранены исходный numeric path ID и значения POST body, поэтому нельзя доказать, что backend получил ожидаемый file ID/body только по строке route-movie.
+- Playwright BrowserContext в upstream smersh16/lampac по-прежнему использует Chrome 131 Windows UA/Client Hints. Это подтверждено Http.cs и Chromium.cs; входящий Lampa UA Chrome 159 Android — отдельный контекст. Успешная сессия 890571 в том же процессе показывает, что UA mismatch не является достаточным объяснением всех 403.
+- goMovie() не передаёт init.headersList в NewPageAsync; конфигурационный Mirage.headers не становится автоматически заголовками Playwright page. Даже передача через NewPageAsync(headers) использовала бы SetExtraHTTPHeadersAsync и не меняла бы BrowserContext UA/JS fingerprint. Не менять это без доказательства конкретного отсутствующего заголовка.
+- Origin/Referer в успешной сессии log4 были среди пяти сохранённых имён заголовков. В старом log6 значения/признаки Origin, Referer, Accepts-Controls, Authorizations для неуспешных manifest GET не сохранены; поэтому нельзя объявить ни origin mismatch, ни отсутствие custom auth доказанной причиной.
+- Generic nginx 403 (548-byte HTML, без X-VD) отличается от A/B отказов X-VD: origin_mismatch. Их нельзя считать одной причиной.
+
+### Наиболее сильная гипотеза, но ещё не доказанная
+
+Для немедленных manifest 403 сессии 890537 наиболее сильная связь — ответ /movies без pnr/pnk/pnw/pnc, отсутствие ожидаемого AllPlay control channel и вероятное отсутствие/невалидность динамических Accepts-Controls/Authorizations значений. Это согласуется с фактическим source-site capture, где эти заголовки присутствуют и на .m3u8. Но в старом log6 нет значений authorizations_present/accepts_controls_present для отказавшего GET, поэтому статус причины — вероятная, требуется подтверждение, не доказанная.
+Для segment_index=29 в сессии 890571 возможна проблема конкретного URL/edge token после некоторого времени; WS frames в старом логе отсутствуют. Значение pnw=90 из отдельного sample response не трактуется как TTL: срок актуальности в inspected client обновляется по полю ttl входящего config_update.
+
+### Исправление кода
+
+- RememberResourceRequestHeaders раньше сохранял только пять стандартных заголовков. Это теряло реально используемые AllPlay Accepts-Controls и Authorizations, а также Client Hints/Sec-Fetch при прямом fallback.
+- Allowlist расширен: Authorization, Authorizations, Accepts-Controls, Cache-Control, Pragma, Priority, Sec-CH-UA, Sec-Fetch и ранее поддерживаемые заголовки.
+- Диагностика network-request-headers / network-response-headers теперь показывает имена этих заголовков, но не значения.
+- Fallback передаёт custom authorization headers только если они действительно были в browser request/session snapshot; Cookie вручную не копируется, BrowserContext APIRequestContext использует свой cookie storage.
+- Это исправляет подтверждённую неполноту fallback-заголовков, но не доказывает и само по себе не устраняет прямой browser manifest 403.
+- Code commit: a8bcbd3251358914ce78655172c0a878b5a992d3.
+- README commit: b214a88bde3a1fa281aef96f3cdb89f12f37ee19.
+- CI #281 для code commit на момент записи выполняется; runtime не проводился.
+- Upstream smersh16/lampac не изменялся; его HEAD проверен как 248284e25b26d1094d1a4939f723e44004ab31c9.
+
+### Что требуется для окончательного установления причины
+
+Нужны именно факты уже добавленной диагностики для неуспешного manifest GET: origin, referer, authorization_present, authorizations_present, accepts_controls_present, UA/CH, response X-VD и server headers; одновременно — /movies root keys и входящие AllPlay WS config_update frames (edge_hash_present, playlist_hash_present, ttl_seconds). Если эти headers отсутствуют при наличии правильного Origin, это подтвердит гипотезу о неполной auth config. Если они присутствуют, надо исследовать URL-specific/edge/IP validation, не приписывая отказ заголовкам.
