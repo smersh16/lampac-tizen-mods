@@ -283,6 +283,31 @@ public class MirageController : BaseOnlineController<ModuleConf>
         catch { return "[endpoint-redacted]"; }
     }
 
+    static string SafeDataFieldSummary(JToken data)
+    {
+        if (data is not JObject obj)
+            return $"data_type={data?.Type.ToString() ?? "null"}";
+
+        string fields = string.Join(",", obj.Properties().Take(48).Select(p =>
+            $"{Regex.Replace(p.Name, @"[^A-Za-z0-9_-]", string.Empty)}:{p.Value.Type.ToString().ToLowerInvariant()}"));
+
+        string candidates = string.Join(",", obj.Properties()
+            .Where(p => Regex.IsMatch(p.Name, @"url|link|iframe|slug|page|href|source", RegexOptions.IgnoreCase))
+            .Take(24)
+            .Select(p =>
+            {
+                string name = Regex.Replace(p.Name, @"[^A-Za-z0-9_-]", string.Empty);
+                if (p.Value.Type != JTokenType.String)
+                    return $"{name}:{p.Value.Type.ToString().ToLowerInvariant()}";
+                string value = p.Value.Value<string>();
+                bool present = !string.IsNullOrWhiteSpace(value);
+                bool urlLike = present && Regex.IsMatch(value, @"^(https?:)?//|\.html(?:$|[?#])|^/", RegexOptions.IgnoreCase);
+                return $"{name}:{(present ? (urlLike ? "url_like" : "string") : "empty")}";
+            }));
+
+        return $"data_fields={fields}; url_field_candidates={candidates}";
+    }
+
     // качество (2160 или нет), с которым открыт текущий плеер; hls текущего плеера в режиме fMP4; имя init-сегмента
     static bool curentUhd;
     static bool tsFmp4;
@@ -371,7 +396,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     
             JToken data = result.data;
             string tokenMovie = data["token_movie"] != null ? data.Value<string>("token_movie") : null;
-            Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}");
+            Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}; {SafeDataFieldSummary(data)}");
             indexStage = "iframe";
             var iframeTimer = Stopwatch.StartNew();
             var frame = await iframe(tokenMovie);
