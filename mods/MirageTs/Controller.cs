@@ -114,6 +114,17 @@ public class MirageController : BaseOnlineController<ModuleConf>
         catch { return false; }
     }
 
+    static string SafeHeaderAuthority(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "missing";
+        try
+        {
+            var uri = new Uri(value);
+            return $"{uri.Scheme}://{uri.Authority}";
+        }
+        catch { return "invalid"; }
+    }
+
     static string SafeEndpoint(string value)
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
@@ -1545,6 +1556,30 @@ public class MirageController : BaseOnlineController<ModuleConf>
             }
             playerBrowser = browser;
             PlayerDiag("player", "page created");
+            if (init.debug)
+            {
+                try
+                {
+                    string fingerprint = await sessionPage.EvaluateAsync<string>(@"() => {
+                        const data = navigator.userAgentData;
+                        return JSON.stringify({
+                            userAgent: navigator.userAgent,
+                            platform: navigator.platform,
+                            uaPlatform: data ? data.platform : null,
+                            uaMobile: data ? data.mobile : null,
+                            uaBrands: data ? data.brands.map(x => x.brand + "/" + x.version) : [],
+                            language: navigator.language,
+                            screenWidth: screen.width,
+                            screenHeight: screen.height,
+                            windowWidth: window.innerWidth,
+                            windowHeight: window.innerHeight,
+                            devicePixelRatio: window.devicePixelRatio
+                        });
+                    }").ConfigureAwait(false);
+                    PlayerDiag("browser-fingerprint", SafeDiagnosticText(fingerprint));
+                }
+                catch (Exception fingerprintEx) { PlayerDiagException("browser-fingerprint", fingerprintEx); }
+            }
             int requestEvents = 0, requestFailures = 0, mediaResponses = 0, capturedResources = 0, moviePostResponses = 0;
             var pingRequests = new ConcurrentDictionary<IRequest, long>();
 
@@ -1813,8 +1848,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
                                 string respInfo = string.Join(", ", new[] { "server", "cf-ray", "cf-mitigated", "via", "x-cache", "content-length" }
                                     .Where(n => errRespHeaders.ContainsKey(n)).Select(n => $"{n}={errRespHeaders[n]}"));
                                 var errReqHeaders = await response.Request.AllHeadersAsync().ConfigureAwait(false);
-                                string reqInfo = string.Join(" | ", new[] { "user-agent", "sec-ch-ua", "sec-ch-ua-platform", "sec-fetch-site", "sec-fetch-mode", "accept-language" }
+                                string reqInfo = string.Join(" | ", new[] { "user-agent", "sec-ch-ua", "sec-ch-ua-platform", "sec-ch-ua-mobile", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "accept-language" }
                                     .Where(n => errReqHeaders.ContainsKey(n)).Select(n => $"{n}={errReqHeaders[n]}"));
+                                string originAuthority = errReqHeaders.TryGetValue("origin", out var originValue) ? SafeHeaderAuthority(originValue) : "missing";
+                                string refererAuthority = errReqHeaders.TryGetValue("referer", out var refererValue) ? SafeHeaderAuthority(refererValue) : "missing";
+                                bool authorizationPresent = errReqHeaders.ContainsKey("authorization");
+                                bool cookiePresent = errReqHeaders.ContainsKey("cookie");
+                                bool acceptsControlsPresent = errReqHeaders.ContainsKey("accepts-controls");
+                                bool authorizationsPresent = errReqHeaders.ContainsKey("authorizations");
                                 string errHead = string.Empty;
                                 try
                                 {
@@ -1823,7 +1864,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                                     if (errHead.Length > 200) errHead = errHead.Substring(0, 200);
                                 }
                                 catch { }
-                                PlayerDiag("network-response-403", $"response_headers=[{respInfo}]; request_headers=[{reqInfo}]; body_head={errHead}");
+                                PlayerDiag("network-response-403", $"response_headers=[{respInfo}]; request_headers=[{reqInfo}]; origin={originAuthority}; referer={refererAuthority}; authorization_present={authorizationPresent}; cookie_present={cookiePresent}; accepts_controls_present={acceptsControlsPresent}; authorizations_present={authorizationsPresent}; body_head={errHead}");
                             }
                             catch (Exception diagEx) { PlayerDiagException("network-response-403", diagEx); }
                         }
