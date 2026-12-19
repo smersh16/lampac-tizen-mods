@@ -1960,3 +1960,15 @@ Git:
 - Commit: 4c810834db3f769225ad9d57171ca94540d21de2.
 - CI для fcef8f8 (синхронизация tuple/seek locks) и 4c81083 (stale callback guards) на момент записи ещё не завершён; успешная сборка именно этих двух изменений не подтверждена.
 - Runtime-тест последовательности player A → замена на B → поздний callback A ещё не выполнен.
+
+
+## Дополнение — привязка cache wait к player session
+
+- GitHub Actions #257 завершился success на commit fcef8f886c326ea1f6a10ccb6321f0a4ddb47690. Это подтверждает компиляцию синхронизации curenthsl/seek locks.
+- В следующем этапе обнаружен остаточный риск: cache wait мог получить ресурс старой сессии, а при смене глобального page продолжить fallback/seek через новую страницу.
+- TryDownloadResource/DownloadResourceFallback теперь требуют IPage владельца; fallback прекращается, если эта страница больше не активна.
+- WaitCacheFile захватывает page до поиска ресурса, проверяет смену сессии, передаёт тот же page в fallback и отправляет seek только через эту страницу. При смене сессии ожидание завершается с result=stale_player_session.
+- Commit кода: 97d1ebb475674c8852e6d916c0a2bd490809bff5; затем уточнено, что page фиксируется до TryGet resource: 9276ccbc15baa851235ba3f3b8da84db9c724f1d.
+- README дополнен этим контрактом: 898d57f5604ee6004351984d19c23ad62b9f3076.
+- Actions #260 (4c81083), #262 (d6b66bd) и #263 (97d1ebb) на момент записи ещё не завершились; изменения 9276cc и README также ожидают собственного CI. Успешный #257 не подтверждает эти последующие изменения.
+- Runtime-тест cache wait при одновременной замене player session пока не выполнялся.
