@@ -7,12 +7,12 @@
 ### Текущие Git-состояния
 - Рабочий репозиторий: smersh16/lampac-tizen-mods.
 - Ветка: fix/miragets-diag-lifecycle.
-- Последний кодовый commit: a8bcbd3251358914ce78655172c0a878b5a992d3.
-- Последний README commit: b214a88bde3a1fa281aef96f3cdb89f12f37ee19.
-- Последний WORK_LOG commit: 608ad006e9ad6fcaba5511c642e6b81e571ce923.
+- Последний кодовый commit: 0317da606d2f66aa08e9d54977ee3a7ac70516e6.
+- Последний README commit: 4fff3dd49d8e184ae866ffcf1588fae72efc60b3.
+- Последний WORK_LOG commit: 8c2c1076b87ad1c34466e9dfb707c9efe9ac6726.
 - PROJECT_STATUS обновляется этой записью.
 - Upstream smersh16/lampac не изменялся; main HEAD = 248284e25b26d1094d1a4939f723e44004ab31c9.
-- GitHub Actions #281 для code commit a8bcbd32 на момент записи выполняется; итог сборки ещё не подтверждён.
+- GitHub Actions #281 (a8bcbd32) завершился success; #285 для code commit 0317da60 на момент записи выполняется.
 
 ### Новые подтверждённые результаты
 - В log4 успешная сессия id_file=890571 получила /movies response с pnr/pnk/pnw/pnc и открыла aport-as control WebSocket; первые manifest/init/segments были успешны. Segment 29 позднее получил 403 и в browser GET, и в fallback. Seek отправлен после первого 403, поэтому seek не является причиной исходного отказа.
@@ -27,6 +27,7 @@
 - Allowlist расширен для Authorization, Authorizations, Accepts-Controls, Cache-Control, Pragma, Priority, Sec-CH-UA, Sec-Fetch и ранее поддерживаемых заголовков.
 - network-request-headers/network-response-headers показывают имена этих заголовков без значений.
 - Fallback передаёт custom authorization headers только если они действительно были в browser request/session snapshot; Cookie вручную не копируется.
+- Удалён XHR hook, который подавлял Accepts-Controls/Authorizations на .m4s. Исходный log_site.txt показывает эти headers на .m4s и штатный OPTIONS 204; теперь Mirage сохраняет исходное поведение AllPlay, а preflight логируется.
 - Это подтверждённое исправление неполноты fallback, но оно не доказывает и само по себе не устраняет прямой browser manifest 403.
 
 ### Анализ причины 403 — статус
@@ -39,10 +40,10 @@
 
 ### Статусы
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: статический сквозной анализ log4/log6/log_site/events, AllPlay bundle, MirageTs Controller и upstream Lampac ProxyManager/Chromium/Http.
-- ВЫПОЛНЕНО И ПРОВЕРЕНО: code commit a8bcbd32 опубликован; CI #281 ещё выполняется.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: code commit a8bcbd32 прошёл CI #281 success; latest code commit 0317da60 опубликован, CI #285 выполняется.
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: README и WORK_LOG обновлены.
 - НЕ ПОДТВЕРЖДЕНО: точная причина generic nginx 403; требуется наличие/отсутствие custom headers и WS config_update в failed runtime.
-- НЕ ПРОВЕРЕНО: runtime после a8bcbd32.
+- НЕ ПРОВЕРЕНО: runtime после 0317da60.
 
 ### Следующий шаг
 1. Дождаться CI #281.
