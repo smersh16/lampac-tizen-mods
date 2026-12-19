@@ -1709,21 +1709,21 @@ public class MirageController : BaseOnlineController<ModuleConf>
                             // Диагностика 403: кто отвечает (server/cf-ray) и что именно видит CDN в запросе плеера.
                             try
                             {
-                                var rh = await response.AllHeadersAsync().ConfigureAwait(false);
+                                var errRespHeaders = await response.AllHeadersAsync().ConfigureAwait(false);
                                 string respInfo = string.Join(", ", new[] { "server", "cf-ray", "cf-mitigated", "via", "x-cache", "content-length" }
-                                    .Where(n => rh.ContainsKey(n)).Select(n => $"{n}={rh[n]}"));
-                                var qh = await response.Request.AllHeadersAsync().ConfigureAwait(false);
+                                    .Where(n => errRespHeaders.ContainsKey(n)).Select(n => $"{n}={errRespHeaders[n]}"));
+                                var errReqHeaders = await response.Request.AllHeadersAsync().ConfigureAwait(false);
                                 string reqInfo = string.Join(" | ", new[] { "user-agent", "sec-ch-ua", "sec-ch-ua-platform", "sec-fetch-site", "sec-fetch-mode", "accept-language" }
-                                    .Where(n => qh.ContainsKey(n)).Select(n => $"{n}={qh[n]}"));
-                                string body = string.Empty;
+                                    .Where(n => errReqHeaders.ContainsKey(n)).Select(n => $"{n}={errReqHeaders[n]}"));
+                                string errHead = string.Empty;
                                 try
                                 {
-                                    string raw = await response.TextAsync().ConfigureAwait(false);
-                                    body = SafeDiagnosticText((raw ?? string.Empty).Replace('\r', ' ').Replace('\n', ' '));
-                                    if (body.Length > 200) body = body.Substring(0, 200);
+                                    string errRaw = await response.TextAsync().ConfigureAwait(false);
+                                    errHead = SafeDiagnosticText((errRaw ?? string.Empty).Replace('\r', ' ').Replace('\n', ' '));
+                                    if (errHead.Length > 200) errHead = errHead.Substring(0, 200);
                                 }
                                 catch { }
-                                PlayerDiag("network-response-403", $"response_headers=[{respInfo}]; request_headers=[{reqInfo}]; body_head={body}");
+                                PlayerDiag("network-response-403", $"response_headers=[{respInfo}]; request_headers=[{reqInfo}]; body_head={errHead}");
                             }
                             catch (Exception diagEx) { PlayerDiagException("network-response-403", diagEx); }
                         }
