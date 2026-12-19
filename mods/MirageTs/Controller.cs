@@ -1686,8 +1686,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
             ),
             spanAction: html =>
             {
-                kinogoHtml = html;
-                TryExtractAportIframeUrl(html, sourcePageUrl, out aportUrl);
+                kinogoHtml = html.ToString();
+                TryExtractAportIframeUrl(kinogoHtml, sourcePageUrl, out aportUrl);
             });
 
             Diag("iframe", $"kinogo response; elapsed_ms={pageRequestStarted.ElapsedMilliseconds}; html_present={!string.IsNullOrEmpty(kinogoHtml)}; aport_iframe_present={!string.IsNullOrEmpty(aportUrl)}; aport_endpoint={SafeEndpoint(aportUrl)}");
