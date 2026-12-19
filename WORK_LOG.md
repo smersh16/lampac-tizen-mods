@@ -2218,3 +2218,127 @@ Git:
 - При debug=true выполнить три отдельных запроса к /lite/mirage/video с одинаковыми id_file=890537 и token_movie, добавив movie_route_test=A, затем B, затем C.
 - Проверить в video-request, что query_keys включает movie_route_test, а в route-movie test_mode равен A/B/C соответственно.
 - Сопоставить /movies response shape, control WebSocket и manifest status. Не передавать секретные значения.
+
+
+## 2026-12-19 — Сохранение анализа HAR `3kinogo-fun_clean.har` и текущей точки расследования
+
+Цель:
+- Зафиксировать результаты нового HAR и сопоставление с текущей диагностикой MirageTs, чтобы продолжить расследование в следующем сеансе без повторного анализа.
+
+Источник HAR:
+- Репозиторий: `smersh16/br`, ветка `main`.
+- Файл: `mirage/3kinogo-fun_clean.har`.
+- Git blob SHA: `25ade23cb728860255e53a31bb595753b277d598`.
+- 178 entries.
+- `fileList` найден в HTML response entry index 90 (host `aport-as.allarknow.online`, path `/`, HTTP 200), а не в ожидаемом embed HTML.
+- Секретные значения из HAR не сохраняются в этой записи.
+
+### Подтверждённое содержимое fileList и пять POST /bnsi/movies
+
+`fileList.active`:
+- ID 890602 — S1E8, LostFilm, WEB-DL.
+
+Пять POST-запросов в порядке HAR:
+
+| № | ID | Эпизод | Озвучка | Качество | HTTP |
+|---:|---:|---:|---|---|---:|
+| 1 | 890602 | S1E8 | LostFilm | WEB-DL | 200 |
+| 2 | 890537 | S1E1 | LostFilm | WEB-DL | 200 |
+| 3 | 890547 | S1E2 | LostFilm | WEB-DL | 200 |
+| 4 | 890164 | S1E2 | HDrezka Studio | WEB-DL | 200 |
+| 5 | 890316 | S1E8 | HDrezka Studio | WEB-DL | 200 |
+
+Времена запросов:
+- 890602 — 2026-12-19T14:13:46.288Z
+- 890537 — 2026-12-19T14:13:50.109Z
+- 890547 — 2026-12-19T14:14:09.119Z
+- 890164 — 2026-12-19T14:14:23.542Z
+- 890316 — 2026-12-19T14:14:42.813Z
+
+Для всех пяти POST:
+- Response HTTP 200.
+- Одинаковый набор корневых JSON keys: `autoplay, hasEmbeddedAds, hlsSource, pnc, pnk, pnr, pnw, removeTime, skipTime, time, tracks, type`.
+- `hlsSource`, `pnr`, `pnk`, `pnw`, `pnc` присутствуют во всех пяти ответах.
+- Request form fields первого POST включали `_ref, audio, autoplay, av1, lid, subtitle, token`; у последующих в HAR присутствовали `_ref, autoplay, av1, lid, token`, а `audio` и `subtitle` отсутствовали. Значения полей не сохранять/не выводить.
+- Нельзя утверждать, что request body у всех пяти запросов одинаковый.
+
+### Playlist результаты
+
+- В HAR обнаружено 18 playlist requests.
+- Для всех пяти POST сопоставлен master playlist HTTP 200.
+- Master после 890602: host `ce-10-3e-r404.userplay.live`.
+- После 890537: `91-3f-55-r406.userplay.live`.
+- После 890547, 890164, 890316: `ce-10-3e-r404.userplay.live`.
+- Media playlist HTTP 200 явно обнаружены после 890537 (27030 bytes), 890547 (26778 bytes), 890164 (26778 bytes), 890316 (41358 bytes).
+- Для 890602 отдельный media playlist в текущем разборе не установлен.
+- В HAR не обнаружены подтверждённые загрузки media segments `.m4s`/`.mp4`; HAR доказывает ответы API и playlist, но не полноценное декодирование/воспроизведение видео.
+- Служебные 204 рядом с playlist — не считать ошибкой воспроизведения.
+
+### Выводы из HAR
+
+- ID в `/bnsi/movies/{id}` соответствует конкретной комбинации эпизода и озвучки; это не только ID фильма/сериала.
+- Kinogo успешно обслужил переключение пяти вариантов в одной сессии: все POST и сопоставленные master playlists вернули 200.
+- Данные поддерживают корректность fileList ID mapping и показывают успешный baseline поведения самого Kinogo.
+- Это не доказывает эквивалентность browser request и MirageTs `Route.FetchAsync`, не объясняет `token_decrypt` и не доказывает загрузку всех media segments.
+
+### Сопоставление с неуспешным Lampac runtime log8
+
+Источник:
+- `smersh16/br/main/mirage/lampac_logs-8.txt`.
+- Git blob SHA: `5b67c4baa0e754f2f8f05c2439fac75676003ddd`.
+
+Подтверждено в log8:
+- Четыре сессии, `movie_route_test=disabled`; A/B/C не запускался.
+- Во всех сессиях source_path_id=890602; три target id_file=890537, один 890547.
+- Borth присутствовал, длина 153.
+- POST /movies отвечал HTTP 200, но JSON не содержал `pnr/pnk/pnw/pnc`; response headers Borth/pn присутствовали.
+- AllPlay control WebSocket отсутствовал; наблюдался только echo.websocket.org.
+- Manifest requests к зеркалам завершались HTTP 403.
+- POST fetch к `aport-as` завершался HTTP 403 с `X-VD: token_decrypt`; Origin, Referer, Accepts-Controls и Authorizations присутствовали, Authorization и Cookie отсутствовали.
+- Затем `initial_capture_timeout`, endpoint 503.
+
+Интерпретация:
+- Для этих сессий отсутствие Borth исключено.
+- Отсутствие Origin/Referer/Accepts-Controls/Authorizations не объясняет зарегистрированный `token_decrypt`, поскольку эти заголовки были.
+- Наличие response headers Borth/pn не эквивалентно наличию AllPlay JSON config.
+- Body в log8 обозначен как `non_json_body`; его точная схема неизвестна.
+- Поскольку A/B/C отключён, log8 не разделяет влияние ID rewrite и способа отправки POST.
+- Точная причина `X-VD: token_decrypt` и отдельного CDN manifest 403 не установлена.
+
+### Предшествующие факты, необходимые для дальнейшего расследования
+
+- В main `Controller.cs` и в diagnostics branch обычный маршрут POST /movies переписывает завершающий numeric ID на `id_file`, оставляя исходный POST body; штатный путь использует `Route.FetchAsync`, затем `FulfillAsync`.
+- A/B/C режимы в рабочей ветке:
+  - A — исходный source ID, `Route.ContinueAsync()`.
+  - B — target `id_file`, `Route.ContinueAsync(new RouteContinueOptions { Url = newUrl })`.
+  - C — target `id_file`, `Route.FetchAsync`.
+  - Тест требует `debug=true`; обычный путь без параметра не меняется.
+- Сравнение B/C предпочтительно для оценки различия способов отправки при одном target ID. A/B менее строго, если source и target ID относятся к разным эпизодам/озвучкам.
+- В HAR первый POST имеет audio/subtitle, последующие не имеют; при runtime-сравнении учитывать фактические form field names, не раскрывая значения.
+- Не менять headers, UA, Borth, CDN policy или playback logic до A/B/C и сравнения формы запроса/ответа.
+
+### Текущая проверка репозитория в этом сеансе
+
+- Рабочий репозиторий: `smersh16/lampac-tizen-mods`.
+- Рабочая ветка: `fix/miragets-diag-lifecycle`.
+- `PROJECT_STATUS.md` blob SHA на момент чтения: `ae2457bb929827e3d17e92fbcb303aaad3b2e090`.
+- `WORK_LOG.md` blob SHA на момент чтения: `45f731afc8451333336b0e0d41843e1a475bf3ed`.
+- `mods/MirageTs/Controller.cs` blob SHA на момент чтения: `a57568e4202584428c793ea342c16442ffefdb00`.
+- В более позднем относительно прежнего контекста code commit `bb68a7edf7309c653b548220c8853b69c897479e` обнаружена смена Kinogo host с `kinogo-go.tv` на `kinogo-fun.tv` в referer, route condition и стартовом URL. Это подтверждено diff; не следует путать с причиной 403.
+- Ветка содержит также более поздний workflow commit `9bedc20e0b35f0dbd97dc6c3b135368827bde6c2`, добавляющий build на push в любую ветку.
+- Точный текущий branch HEAD в рамках этого чтения отдельно не установлен; не фиксировать SHA HEAD как подтверждённый без дополнительной проверки.
+- `PROJECT_CONTEXT.md` и `DECISIONS.md` в этой ветке не найдены (404); новые документы формально не создавались.
+- Upstream `smersh16/lampac` не изменялся в этом этапе.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: разбор HAR и сопоставление с log8 сохранены как результаты анализа.
+- НЕ ВЫПОЛНЕНО: runtime A/B/C.
+- НЕ УСТАНОВЛЕНО: точная причина `token_decrypt` и manifest 403.
+- Код MirageTs в рамках этого этапа не менялся.
+
+Следующий шаг:
+1. Проверить актуальный HEAD/ветку и CI после последних изменений.
+2. Выполнить A, B и C с контролируемым одинаковым `token_movie` и target `id_file`; убедиться, что test_mode действительно включён.
+3. Для каждого варианта безопасно сопоставить form field names, Borth presence/length, response JSON keys и presence flags `pnr/pnk/pnw/pnc`, control WS и manifest status.
+4. Отдельно отметить, что audio/subtitle отсутствуют в последующих POST HAR запросах, и проверить, соответствует ли это выбранному варианту в runtime.
+5. Не делать вывод о причине 403 до результата контролируемого сравнения.
