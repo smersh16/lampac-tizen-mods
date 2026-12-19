@@ -7,9 +7,9 @@
 ### Последний код
 - Репозиторий: smersh16/lampac-tizen-mods.
 - Ветка: fix/miragets-diag-lifecycle.
-- Последний кодовый commit: fcef8f886c326ea1f6a10ccb6321f0a4ddb47690.
+- Последний кодовый commit: 4c810834db3f769225ad9d57171ca94540d21de2.
 - Документация MirageTs синхронизирована с EXTINF seek, lifecycle cleanup, ping и fingerprint diagnostics.
-- Последний документальный commit WORK_LOG: 09503e9ac9ddd025b33e0fd1e17b6357b6f3ea64; PROJECT_STATUS обновляется этой записью.
+- Последний документальный commit WORK_LOG: b28daab6685a11b2b9e32c367245e81dc290e5a6; PROJECT_STATUS обновляется этой записью.
 
 ### Выполненные изменения
 - PlaywrightBrowser сохраняется как владелец активной player page; закрытие BrowserContext через Dispose добавлено при замене, ошибках и cleanup.
@@ -26,7 +26,9 @@
   - #245/#246: CS1503 — out discard затенён параметром события; исправлено типизированным out long в commit c50ec2e77a9518ea924368d32517a537740db5c3.
   - #250: CS1010 и каскадные ошибки парсера из-за двойных кавычек внутри C# verbatim JS string; исправлено в commit 5a7e3292c1fe0e85bd6a2371ddebd1d2657b7626.
 - GitHub Actions #255 завершился success на commit 2b9453b2; в его дереве находится кодовая версия 5a7e3292 и обновлённая документация. Это подтверждает компиляцию lifecycle/ping/fingerprint изменений до последней синхронизации seek state.
-- Последний кодовый commit fcef8f886c326ea1f6a10ccb6321f0a4ddb47690 добавил единый порядок блокировок для curenthsl.lastseek и idle cleanup; CI для этого SHA на момент записи ещё не завершён.
+- Commit fcef8f886c326ea1f6a10ccb6321f0a4ddb47690 добавил единый порядок блокировок для curenthsl.lastseek и idle cleanup.
+- Commit 4c810834db3f769225ad9d57171ca94540d21de2 добавил guards для callbacks/route старой страницы и запрещает fallback после смены активной player session.
+- Actions #257/#258 для fcef8f8 и последующих документационных деревьев на момент записи не завершены; Actions для 4c81083 ещё ожидается.
 - Actions #251–#253 относятся к предыдущим SHA до последнего исправления fingerprint-литерала.
 - CI workflow подтверждает компиляцию с checkout lampac-nextgen/lampac, но не runtime playback.
 
@@ -41,7 +43,8 @@
 ### Статусы
 - ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: изменения Controller.cs и README опубликованы.
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: CI #255 success для кода 5a7e3292.
-- В ПРОЦЕССЕ: CI для последнего кода fcef8f8 и последующих документальных commits.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: CI #255 и #256 success для кодовой версии 5a7e3292.
+- В ПРОЦЕССЕ: CI для последних кодовых изменений fcef8f8 и 4c81083, а также документационных commits.
 - НЕ ПРОВЕРЕНО: runtime cleanup, ping, fingerprint, CDN 403.
 - НЕ ПОДТВЕРЖДЕНО: связь ping с длительной паузой или CDN 403.
 
