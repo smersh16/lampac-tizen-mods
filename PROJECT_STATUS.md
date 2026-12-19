@@ -1,3 +1,26 @@
+# Актуальное состояние — восстановление реального Kinogo → Aport flow (2026-12-19)
+
+- Рабочая ветка: `fix/miragets-diag-lifecycle`.
+- Кодовые commits: `aa5550b4e36728899ed40c7db21e414969e2039a`, `fee7f383d0ccae404285dd5b2189309993ea5014`.
+- Изменён `mods/MirageTs/Controller.cs`: поиск URL страницы Kinogo в metadata data, сохранение его в hybrid cache по token_movie, открытие реальной страницы фильма в Playwright вместо главной Kinogo и синтетического iframe.
+- Aport iframe теперь должен загружаться из реального HTML Kinogo, с обоими query-параметрами, если они присутствуют в iframe URL.
+- URL допускается только с host `kinogo-fun.tv` или его поддоменом и путём `.html`; в логах выводится только endpoint без query.
+- Если URL Kinogo не найден в metadata, player завершает запуск с диагностикой вместо старого неполного запуска с одним `token_movie`.
+- Подтверждено по HAR: успешный Kinogo HTML содержит iframe URL с `token_movie` и `token`; успешный POST /movies использует `token` из iframe. Это основание для изменения, но не доказательство, что API metadata Lampac содержит URL страницы.
+
+Проверки:
+- GitHub Actions run `50510756894` для commit `fee7f383d0ccae404285dd5b2189309993ea5014`: на момент записи выполняется; compile job in_progress.
+- Runtime-проверка нового пути ещё не выполнялась.
+- Наличие Kinogo URL в фактическом metadata response не подтверждено; если поле отсутствует, потребуется определить поддерживаемый источник URL, а не генерировать slug из названия или ID.
+
+Статусы:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: изменение кода опубликовано в рабочей ветке.
+- В ПРОЦЕССЕ: CI build.
+- ЗАПЛАНИРОВАНО: после успешного CI проверить metadata source_page_present и реальную загрузку Kinogo HTML → Aport iframe → POST /movies.
+- Upstream `smersh16/lampac` не изменялся.
+
+---
+
 # Актуальное состояние — fingerprint-диагностика Mirage (2026-12-19)
 
 - Рабочая ветка: `fix/miragets-diag-lifecycle`.
