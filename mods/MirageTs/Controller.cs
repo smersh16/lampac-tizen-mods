@@ -85,19 +85,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 return string.Join(",", obj.Properties().Select(p => Regex.Replace(p.Name, @"[^A-Za-z0-9_-]", string.Empty)).Where(n => n.Length > 0).Take(32));
             return $"json_{body.Type.ToString().ToLowerInvariant()}";
         }
-        catch
-        {
-            try
-            {
-                var form = HttpUtility.ParseQueryString(value);
-                var keys = form.AllKeys.Where(k => !string.IsNullOrWhiteSpace(k))
-                    .Select(k => Regex.Replace(k, @"[^A-Za-z0-9_-]", string.Empty))
-                    .Where(k => k.Length > 0).Take(32);
-                string names = string.Join(",", keys);
-                return names.Length > 0 ? names : "unparsed";
-            }
-            catch { return "unparsed"; }
-        }
+        catch { return "non_json_body"; }
     }
 
     static string JsonShape(string value)
