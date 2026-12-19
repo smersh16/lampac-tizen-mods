@@ -416,49 +416,39 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return true;
     }
 
-    // Страница Kinogo вставляет плеер как <iframe data-src=...> и грузит его по IntersectionObserver.
-    // В headless-браузере iframe может оказаться вне окна просмотра и не загрузиться — прокручиваем к нему,
-    // а если сайт не подставил src сам, выставляем src = data-src (то же делает ленивый загрузчик).
+    // Страница Kinogo содержит два плеера: Datavex (DASH, по умолчанию) и Aport (HLS, в другой вкладке).
+    // Aport вставлен как <iframe data-src=...> и сам не загружается. Находим именно его (host allarknow.online)
+    // и выставляем src = data-src, чтобы страница открыла Aport; Datavex-iframe при этом не трогаем.
     async Task TriggerLazyPlayerIframeAsync(IPage lazyPage, string traceId)
     {
         try
         {
+            string lastState = "none";
             for (int attempt = 0; attempt < 24; attempt++)
             {
                 await Task.Delay(500).ConfigureAwait(false);
                 if (lazyPage.IsClosed) return;
 
                 string state = await lazyPage.EvaluateAsync<string>(@"() => {
-                    const f = document.querySelector('iframe[data-src]');
-                    if (!f) return 'none';
-                    if (f.getAttribute('src')) return 'loaded';
-                    f.scrollIntoView({ block: 'center' });
-                    return 'scrolled';
-                }").ConfigureAwait(false);
-
-                if (state == "none") continue;
-
-                if (state == "loaded")
-                {
-                    Diag("player-iframe", $"attempt={attempt}; state=loaded", traceId);
-                    return;
-                }
-
-                await Task.Delay(1500).ConfigureAwait(false);
-                if (lazyPage.IsClosed) return;
-
-                string forced = await lazyPage.EvaluateAsync<string>(@"() => {
-                    const f = document.querySelector('iframe[data-src]');
-                    if (!f) return 'gone';
-                    if (f.getAttribute('src')) return 'loaded_after_scroll';
-                    f.setAttribute('src', f.getAttribute('data-src'));
+                    const frames = Array.from(document.querySelectorAll('iframe'));
+                    const aport = frames.find(f => /allarknow\.online/i.test(f.getAttribute('src') || f.getAttribute('data-src') || ''));
+                    if (!aport) return 'no_aport:' + frames.length;
+                    if (aport.getAttribute('src')) return 'loaded';
+                    const ds = aport.getAttribute('data-src');
+                    if (!ds) return 'no_data_src';
+                    aport.setAttribute('src', ds);
                     return 'src_forced';
                 }").ConfigureAwait(false);
-                Diag("player-iframe", $"attempt={attempt}; state=scrolled; result={forced}", traceId);
-                return;
+
+                lastState = state;
+                if (state == "loaded" || state == "src_forced")
+                {
+                    Diag("player-iframe", $"attempt={attempt}; state={state}", traceId);
+                    return;
+                }
             }
 
-            Diag("player-iframe", "iframe[data-src] not found on page", traceId);
+            Diag("player-iframe", $"aport iframe not found on page; last_state={lastState}", traceId);
         }
         catch (Exception ex)
         {
