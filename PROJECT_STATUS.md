@@ -766,3 +766,24 @@ Runtime загрузил `fix/miragets-diag-lifecycle` HEAD `99e501414564af521a4
 - ВЫПОЛНЕНО И ПРОВЕРЕНО: четыре сессии имеют одинаково неполный JSON; manifest 403 и последующий `token_decrypt` 403 воспроизводятся.
 - ЗАПЛАНИРОВАНО: безопасный parser form-urlencoded field names и контролируемый runtime C.
 - Причина отсутствующих PNR/PNK/PNW/PNC и 403 НЕ УСТАНОВЛЕНА.
+
+
+## 2026-12-19 — Исключение init.token из URL плеера и iframe
+
+- Кодовый commit: ef36e12877e50cd710e25b388107bc6c2e2dc634.
+- В mods/MirageTs/Controller.cs удалён query-параметр token={init.token} из URL, передаваемого в goMovie, и из URL загрузки iframe.
+- token_movie сохранён в обоих URL.
+- init.token намеренно сохранён в трёх API-запросах поиска: по названию (RouteSpiderSearch), по названию/типу в search и по IMDb/Kinopoisk в search.
+- Другие заголовки, POST body, Authorizations, Accepts-Controls, _ref и transport logic не менялись.
+- После push branch HEAD подтверждён как ef36e12877e50cd710e25b388107bc6c2e2dc634; Controller blob SHA 89433f83babd40cd1b0f7aafbb083111875e2148.
+- Повторное чтение файла подтвердило два URL linkhost без init.token и три API URL apihost с init.token.
+- GitHub Actions build run 50503605639 для кодового commit обнаружен в состоянии in_progress; итог сборки на момент записи не подтверждён.
+- Runtime-проверка на сервере не выполнялась. Влияние удаления init.token на выдачу iframe, получение /movies и CDN 403 не установлено.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: изменение отправлено в рабочую ветку и проверено повторным чтением исходника.
+- В ПРОЦЕССЕ: CI build для кодового commit.
+- ЗАПЛАНИРОВАНО: после успешного CI выполнить runtime-проверку iframe, POST /movies, PNR-полей и manifest.
+- НЕ УСТАНОВЛЕНО: устранит ли это изменение token_decrypt/manifest 403.
+
+Следующий шаг: дождаться результата run 50503605639; при success развернуть commit ef36e12877e50cd710e25b388107bc6c2e2dc634 и снять runtime log без раскрытия токенов.
