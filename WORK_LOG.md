@@ -2525,3 +2525,44 @@ Git и CI:
 - НЕ УСТАНОВЛЕНО: устранит ли это изменение token_decrypt/manifest 403.
 
 Следующий шаг: дождаться результата run 50503605639; при success развернуть commit ef36e12877e50cd710e25b388107bc6c2e2dc634 и снять runtime log без раскрытия токенов.
+
+
+## 2026-12-19 — Диагностика metadata API для поиска исходной страницы Kinogo
+
+Цель:
+Установить, передаёт ли Mirage search API исходный URL/slug страницы Kinogo, необходимый для извлечения исходного iframe Aport и его токена.
+
+Выполнено:
+- Повторно проверена ветка `fix/miragets-diag-lifecycle`: исходный HEAD `d8188463778dac395a19e24378bad006268adc29`; CI для него завершился success (run `50503648893`).
+- Проверен актуальный `Controller.cs`: `search()` получает API `data`, `Index()` извлекает только `token_movie` и вызывает `iframe(token_movie)`; исходная HTML-страница Kinogo не загружается.
+- Проверен HAR `3kinogo-fun_clean.har`, 178 entries. Есть успешный HTML Kinogo и iframe Aport с обоими query-параметрами; обращений к Mirage `init.apihost` в HAR нет, поэтому API search response в нём отсутствует.
+- Добавлен безопасный `SafeDataFieldSummary(JToken)`; логируются только имена полей/типы и классификация непустых URL-похожих полей. Значения metadata и секреты не логируются.
+
+Изменённые файлы:
+- `mods/MirageTs/Controller.cs`.
+
+Команды и проверки:
+- GitHub branch ref, fetch исходника и повторное чтение HAR.
+- Проверено, что кодовый commit `e48d698adc6fe49f3a85c273a33c52735b4a4fcc` содержит helper; blob SHA `00dbba6273f5c8eee4066490767db4cbf2d47edb`.
+- GitHub Actions run `50504637240` для кодового commit на момент записи: queued; compile job queued.
+
+Фактические результаты:
+- HAR доказывает, что браузер Kinogo получил iframe URL с `token` и `token_movie`.
+- HAR не содержит ответ API, который наполняет `result.data` в Lampac; наличие URL/slug в этом объекте остаётся неизвестным.
+- Новый лог позволит проверить поля реального API response без раскрытия их значений.
+
+Обнаруженные проблемы:
+- Пока нет фактического runtime результата новой диагностики.
+- Не установлено, есть ли в API metadata URL страницы Kinogo.
+
+Принятые решения:
+- Не строить slug из `orid`, ID фильма или названия без подтверждения.
+- Не менять player/iframe transport и не добавлять поиск Kinogo, пока не выяснена структура API metadata.
+- Не логировать значения полей, query, token или signed URL.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: статический анализ исходника и HAR.
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: изменение диагностики опубликовано, CI ожидается.
+
+Коммит: `e48d698adc6fe49f3a85c273a33c52735b4a4fcc`.
+Следующий шаг: дождаться успешной сборки; затем runtime log с Mirage debug и проверить `data_fields` / `url_field_candidates`.
