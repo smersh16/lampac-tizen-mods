@@ -1770,3 +1770,57 @@ Git:
 Следующий шаг:
 Сопоставить 403 manifest GET с фактическими Origin/Referer и proxy/egress, не раскрывая подписанные URL; отдельно проверить lifecycle закрытия BrowserContext. Не возвращаться к seek/cache fallback, пока manifest не загружается.
 
+
+
+## [2026-12-19] — Синхронизация Playwright User-Agent с Chromium 159
+
+Цель:
+Устранить подтверждённое расхождение между входящим браузером Chrome 159 и фиксированным User-Agent/Client Hints Chrome 131, которые выставлялись Playwright BrowserContext.
+
+Выполнено:
+- Проверен источник настроек в `smersh16/lampac`: `Shared/Services/HTTP/Http.cs`.
+- Проверено, что `Shared/PlaywrightCore/Chromium.cs` передаёт `Http.UserAgent` и `Http.defaultUaHeaders` в `BrowserNewContextOptions`.
+- Проверена версия зависимости: `Directory.Packages.props` закрепляет `Microsoft.Playwright 1.65.2`.
+- Проверен официальный `browsers.json` для Playwright v1.65.2: Playwright-managed Chromium имеет версию `159.0.8154.6`.
+- Обновлены `Http.UserAgent` до Chrome/159.0.0.0 и `Http.SecChUa` до набора Client Hints Chrome 159, совпадающего с предоставленным пользователем сетевым запросом.
+- Изменение опубликовано непосредственно в upstream `smersh16/lampac:main`; MirageTs `Controller.cs`, правила CDN-заголовков и HLS pipeline не менялись.
+
+Изменённые файлы:
+- В upstream `smersh16/lampac`: `Shared/Services/HTTP/Http.cs`.
+- В текущем репозитории: только документация `PROJECT_STATUS.md` и `WORK_LOG.md`.
+
+Команды и проверки:
+- GitHub fetch: `Shared/Services/HTTP/Http.cs`, `Shared/PlaywrightCore/Chromium.cs`, `Directory.Packages.props`.
+- Проверен официальный Playwright v1.65.2 `browsers.json`: Chromium `159.0.8154.6`.
+- Проверен diff commit `d492d5adfc14773466333ac08c445b81341c1279`: изменены только две константы.
+- Файл повторно прочитан после commit; обе строки содержат версию 159.
+- Для upstream commit не обнаружены GitHub Actions workflow runs и status checks; сборка не подтверждена.
+
+Фактические результаты:
+- Новые BrowserContext, использующие Playwright-managed Chromium 159, будут получать UA и Client Hints Chrome 159 вместо Chrome 131.
+- Chromium.cs допускает пользовательский `chromium.executablePath`, а на Linux при отсутствии bundled binary использует `/usr/bin/chromium`. Поэтому соответствие фактического исполняемого бинарника версии 159 в конкретной установке ещё нужно подтвердить runtime-логом.
+- Устранение 403 не доказано: предыдущий log6 не устанавливал причинную связь между Chrome 131 и nginx 403.
+
+Обнаруженные проблемы:
+- Фактический browser.version / версия бинарника и реально отправленные заголовки после обновления пока не проверены.
+- Сборка и runtime на целевой установке не выполнялись.
+
+Принятые решения:
+- Согласованно обновить User-Agent и Sec-CH-UA, не менять только один заголовок.
+- Не менять MirageTs и CDN header policy.
+- Проверять эффект на следующем runtime-воспроизведении, не приписывая заранее Chrome 131 причину nginx 403.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: изменение опубликовано в upstream `smersh16/lampac:main`.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: соответствие версии Playwright 1.65.2 и bundled Chromium 159 подтверждено upstream metadata.
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: runtime UA после обновления.
+- НЕ ПРОВЕРЕНО: CI/build и целевое воспроизведение.
+
+Git:
+- Upstream repo: `smersh16/lampac`, branch `main`.
+- Commit: `d492d5adfc14773466333ac08c445b81341c1279`.
+- Текущий репозиторий: `smersh16/lampac-tizen-mods`, branch `fix/miragets-diag-lifecycle`; документационные commits: PROJECT_STATUS `ff93fd1edacf550ebc4f3c7b721829eabcc99690`, WORK_LOG будет добавлен следующим commit.
+- Push через GitHub Contents API выполнен; повторное чтение upstream файла подтверждает изменения.
+
+Следующий шаг:
+После обновления Lampac снять фактические `User-Agent`, `sec-ch-ua` и `browser.Version` для manifest GET, затем проверить, изменился ли ответ CDN.
