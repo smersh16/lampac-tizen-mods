@@ -416,6 +416,66 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return true;
     }
 
+    static string NormalizeTitleForMatch(string value)
+        => new string((value ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+    // Поиск страницы фильма на kinogo-fun.tv по названию и году (та же страница выдачи, что использует KinogoFix).
+    async Task<string> FindKinogoPageByTitle(string title, int year)
+    {
+        if (string.IsNullOrWhiteSpace(title) || year <= 0)
+            return null;
+
+        string memKey = $"mirage:kinogo-search:{title}:{year}";
+        if (hybridCache.TryGetValue(memKey, out string cachedPage))
+            return string.IsNullOrEmpty(cachedPage) ? null : cachedPage;
+
+        string html = null;
+        string searchUrl = $"https://kinogo-fun.tv/search/{Uri.EscapeDataString(title)}";
+        try
+        {
+            await httpHydra.GetSpan(searchUrl, safety: true, addheaders: HeadersModel.Init(
+                ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+                ("referer", "https://kinogo-fun.tv/")
+            ),
+            spanAction: page => { html = page.ToString(); });
+        }
+        catch (Exception ex)
+        {
+            DiagException("kinogo-search", ex);
+        }
+
+        var cards = string.IsNullOrEmpty(html)
+            ? new List<Match>()
+            : Regex.Matches(html, "<article class=\"card d-flex\">(.*?)</article>", RegexOptions.Singleline).Cast<Match>().ToList();
+        Diag("kinogo-search", $"response; html_present={!string.IsNullOrEmpty(html)}; html_chars={html?.Length ?? 0}; cards={cards.Count}");
+
+        string link = null;
+        int bestMatch = 0;
+        string wanted = NormalizeTitleForMatch(title);
+        foreach (var card in cards)
+        {
+            string row = card.Groups[1].Value;
+            string href = Regex.Match(row, "<a href=\"(https?://[^/\"]+/[^\"#]+\\.html)\"").Groups[1].Value;
+            string name = Regex.Match(row, "<h2[^>]*><a[^>]*>([^<]+)</a>").Groups[1].Value;
+            string rowYear = Regex.Match(row, "Год выпуска:</span>\\s*([0-9]{4})").Groups[1].Value;
+            if (string.IsNullOrEmpty(href) || string.IsNullOrEmpty(name) || rowYear != year.ToString())
+                continue;
+
+            name = HttpUtility.HtmlDecode(name);
+            string cleanName = Regex.Replace(name, @"\s*\((?:\d{4}|\d+(?:\s*-\s*\d+)?\s+сезон(?:а|ы|ов)?)\)\s*$", "", RegexOptions.IgnoreCase);
+            string normalizedName = NormalizeTitleForMatch(cleanName);
+            int match = normalizedName == wanted ? 2 : (normalizedName.Contains(wanted) || wanted.Contains(normalizedName)) ? 1 : 0;
+            if (match > bestMatch && TryNormalizeKinogoPageUrl(href, out string normalized))
+            {
+                bestMatch = match;
+                link = normalized;
+            }
+        }
+
+        hybridCache.Set(memKey, link ?? string.Empty, cacheTime(link != null ? 240 : 2));
+        return link;
+    }
+
     static string FindKinogoPageUrl(JToken root)
     {
         if (root is not JContainer container) return null;
@@ -542,6 +602,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
             JToken data = result.data;
             string tokenMovie = data["token_movie"] != null ? data.Value<string>("token_movie") : null;
             string sourcePageUrl = FindKinogoPageUrl(data);
+            if (string.IsNullOrEmpty(sourcePageUrl))
+            {
+                // В metadata API нет ссылки на страницу Kinogo (например, "Декстер: Воскрешение") — ищем её поиском по названию.
+                sourcePageUrl = await FindKinogoPageByTitle(title, year);
+                Diag("index", $"kinogo title search; page_found={!string.IsNullOrEmpty(sourcePageUrl)}");
+            }
             if (!string.IsNullOrEmpty(tokenMovie) && !string.IsNullOrEmpty(sourcePageUrl))
                 hybridCache.Set($"mirage:source-page:{tokenMovie}", sourcePageUrl, cacheTime(40));
             Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}; source_page_present={!string.IsNullOrEmpty(sourcePageUrl)}; source_page_endpoint={SafeEndpoint(sourcePageUrl)}; {SafeSecretValueSummary("token_movie", tokenMovie)}; {SafePostSecretSummary(data.ToString(Formatting.None))}; {SafeDataFieldSummary(data)}");
