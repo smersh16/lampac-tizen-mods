@@ -707,7 +707,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             return BadRequest("movie_route_test must be A, B or C");
         if (movieRouteTest.Length > 0 && init?.debug != true)
             return BadRequest("movie_route_test requires Mirage debug=true");
-        Diag("video-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; id_file={id_file}; token_movie_present={!string.IsNullOrEmpty(token_movie)}; play={play}; ts_override={ts ?? "default"}; movie_route_test={movieRouteTest.Length > 0 ? movieRouteTest : "disabled"}");
+        Diag("video-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; id_file={id_file}; token_movie_present={!string.IsNullOrEmpty(token_movie)}; play={play}; ts_override={ts ?? "default"}; movie_route_test={(movieRouteTest.Length > 0 ? movieRouteTest : "disabled")}");
         bool blocked = await IsRequestBlocked(rch: false);
         Diag("video-request", $"blocked={blocked}");
         if (blocked) return badInitMsg;
@@ -1669,7 +1669,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         var movieStarted = Stopwatch.StartNew();
         PlaywrightBrowser browser = null;
         IPage sessionPage = null;
-        PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; movie_route_test={movieRouteTest.Length > 0 ? movieRouteTest : "disabled"}; endpoint={SafeEndpoint(uri)}");
+        PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; movie_route_test={(movieRouteTest.Length > 0 ? movieRouteTest : "disabled")}; endpoint={SafeEndpoint(uri)}");
         try
         {
             // Replacing the Playwright page invalidates every resource ID from the previous
