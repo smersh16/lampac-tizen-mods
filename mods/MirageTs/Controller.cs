@@ -90,7 +90,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 ? container2.DescendantsAndSelf().OfType<JProperty>()
                 : Enumerable.Empty<JProperty>();
             bool hlsPresent = properties.Any(p => p.Name.IndexOf("hls", StringComparison.OrdinalIgnoreCase) >= 0 || p.Name.IndexOf("playlist", StringComparison.OrdinalIgnoreCase) >= 0);
-            return $"json=true; root={root.Type}; keys={keys}; token_fields_present={tokenPresent}; hls_fields_present={hlsPresent}";
+            JObject rootObject = root as JObject;
+            bool pnrPresent = !string.IsNullOrWhiteSpace(rootObject?.Value<string>("pnr"));
+            bool pnkPresent = !string.IsNullOrWhiteSpace(rootObject?.Value<string>("pnk"));
+            bool pnwPresent = rootObject?["pnw"] != null;
+            int pncCount = (rootObject?["pnc"] as JArray)?.Count ?? 0;
+            return $"json=true; root={root.Type}; keys={keys}; token_fields_present={tokenPresent}; hls_fields_present={hlsPresent}; pnr_present={pnrPresent}; pnk_present={pnkPresent}; pnw_present={pnwPresent}; pnc_count={pncCount}";
         }
         catch { return $"json=false; chars={value.Length}"; }
     }
@@ -1882,7 +1887,10 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     else if (route.Request.Method == "POST" && route.Request.Url.Contains("/movies/"))
                     {
                         string newUrl = Regex.Replace(route.Request.Url, "/[0-9]+$", $"/{id_file}");
-                        PlayerDiag("route-movie", $"rewrite; source={SafeEndpoint(route.Request.Url)}; target={SafeEndpoint(newUrl)}; id_file={id_file}; post_data_present={route.Request.PostData != null}");
+                        string sourcePathId = "unknown", targetPathId = "unknown";
+                        try { sourcePathId = Regex.Match(new Uri(route.Request.Url).AbsolutePath, @"/([0-9]+)$").Groups[1].Value; } catch { }
+                        try { targetPathId = Regex.Match(new Uri(newUrl).AbsolutePath, @"/([0-9]+)$").Groups[1].Value; } catch { }
+                        PlayerDiag("route-movie", $"rewrite; source={SafeEndpoint(route.Request.Url)}; target={SafeEndpoint(newUrl)}; source_path_id={sourcePathId}; target_path_id={targetPathId}; rewrite_applied={!string.Equals(route.Request.Url, newUrl, StringComparison.Ordinal)}; id_file={id_file}; post_data_present={route.Request.PostData != null}");
 
                         var fetchHeaders = route.Request.Headers;
                         fetchHeaders.TryAdd("accept-encoding", "gzip, deflate, br, zstd");
