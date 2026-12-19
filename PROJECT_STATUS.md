@@ -12,7 +12,7 @@
 - Исходный подтверждённый HEAD перед этапом: e2a9914be95ec07102e05cb5d12eb9487ef72c33.
 - Кодовые commits этапа: 3c68d597349b07e8c4bf8c1b9233e9b7fa8d4c36, 12a8aee2d878a25a676e19ecd673560920578ae7 и исправление компиляции 48759e7923f89acbfcd0f70bc449b19f742d5266.
 - README модуля: 0b3356488aa26536d98e5e3181714bc44dfdc947.
-- Последний WORK_LOG: af354829c36dfc6b765cf6d9a42f40cf98717623.
+- Последний WORK_LOG commit: 8feadfa23fbe79b4625b10c3451e41d57241f61b.
 - Upstream smersh16/lampac не изменялся.
 
 ### Выполнено
@@ -28,7 +28,6 @@
 ### Проверки и фактический статус
 - GitHub Actions #298 для commit 12a8aee2 завершился failure: CS8076/CS8361 в двух interpolated strings; ошибка исправлена в commit 48759e79.
 - GitHub Actions #302 завершился success на commit 48759e7923f89acbfcd0f70bc449b19f742d5266; Build every module — success. Компиляция всех модулей подтверждена.
-- Компиляция подтверждена GitHub Actions #302: Build every module — success для исправленного code commit 48759e79.
 - По lampac_logs-8.txt подтверждено развёртывание commit beb659e19f1ea5f19f6966eaee42e0c00044e011. Однако во всех четырёх video-request movie_route_test=disabled; контролируемые режимы A/B/C фактически НЕ запускались.
 - Точная причина CDN 403 не установлена.
 
