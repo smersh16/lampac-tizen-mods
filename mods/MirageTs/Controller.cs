@@ -150,6 +150,17 @@ public class MirageController : BaseOnlineController<ModuleConf>
         catch { return "format=unavailable"; }
     }
 
+    static bool IsUserplayM4s(string value)
+    {
+        try
+        {
+            var uri = new Uri(value);
+            return uri.Host.EndsWith(".userplay.live", StringComparison.OrdinalIgnoreCase) &&
+                uri.AbsolutePath.EndsWith(".m4s", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
     static bool IsAllPlayEvents(string value)
     {
         try
@@ -1943,6 +1954,19 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 try
                 {
                     if (!ReferenceEquals(page, sessionPage)) return;
+                    if (response.Request.Method == "OPTIONS" && IsUserplayM4s(response.Url))
+                    {
+                        var preflightRequest = response.Request.Headers;
+                        var preflightResponse = response.Headers;
+                        string requestedHeaders = preflightRequest.TryGetValue("access-control-request-headers", out var requested) ? requested : "missing";
+                        string requestedMethod = preflightRequest.TryGetValue("access-control-request-method", out var requestedVerb) ? requestedVerb : "missing";
+                        string allowOrigin = preflightResponse.TryGetValue("access-control-allow-origin", out var allowedOrigin) ? allowedOrigin : "missing";
+                        string allowMethods = preflightResponse.TryGetValue("access-control-allow-methods", out var allowedMethods) ? allowedMethods : "missing";
+                        string allowHeaders = preflightResponse.TryGetValue("access-control-allow-headers", out var allowedHeaders) ? allowedHeaders : "missing";
+                        string maxAge = preflightResponse.TryGetValue("access-control-max-age", out var age) ? age : "missing";
+                        PlayerDiag("network-preflight", $"status={response.Status}; requested_method={requestedMethod}; requested_headers={requestedHeaders}; allow_origin={allowOrigin}; allow_methods={allowMethods}; allow_headers={allowHeaders}; max_age={maxAge}");
+                        return;
+                    }
                     if (IsAllPlayEvents(response.Url) && response.Request.Method == "POST")
                     {
                         string eventsType = response.Headers.TryGetValue("content-type", out var eventsCt) ? eventsCt : string.Empty;
@@ -2007,7 +2031,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                             try
                             {
                                 var errRespHeaders = await response.AllHeadersAsync().ConfigureAwait(false);
-                                string respInfo = string.Join(", ", new[] { "server", "cf-ray", "cf-mitigated", "via", "x-cache", "content-length" }
+                                string respInfo = string.Join(", ", new[] { "server", "cf-ray", "cf-mitigated", "via", "x-cache", "x-vd", "content-length" }
                                     .Where(n => errRespHeaders.ContainsKey(n)).Select(n => $"{n}={errRespHeaders[n]}"));
                                 var errReqHeaders = await response.Request.AllHeadersAsync().ConfigureAwait(false);
                                 string reqInfo = string.Join(" | ", new[] { "user-agent", "sec-ch-ua", "sec-ch-ua-platform", "sec-ch-ua-mobile", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "accept-language" }
