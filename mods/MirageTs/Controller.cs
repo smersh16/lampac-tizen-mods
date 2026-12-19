@@ -418,16 +418,16 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
     static string FindKinogoPageUrl(JToken root)
     {
-        if (root == null) return null;
+        if (root is not JContainer container) return null;
 
-        foreach (var value in root.DescendantsAndSelf().OfType<JValue>())
+        foreach (var value in container.DescendantsAndSelf().OfType<JValue>())
         {
             if (value.Type == JTokenType.String &&
                 TryNormalizeKinogoPageUrl(value.Value<string>(), out string absolute))
                 return absolute;
         }
 
-        foreach (var property in root.DescendantsAndSelf().OfType<JProperty>())
+        foreach (var property in container.DescendantsAndSelf().OfType<JProperty>())
         {
             if (property.Value.Type != JTokenType.String ||
                 !Regex.IsMatch(property.Name, @"url|link|page|slug|href", RegexOptions.IgnoreCase))
@@ -436,14 +436,18 @@ public class MirageController : BaseOnlineController<ModuleConf>
             string value = property.Value.Value<string>()?.Trim();
             if (string.IsNullOrEmpty(value)) continue;
 
-            string candidate = value.StartsWith("//", StringComparison.Ordinal)
-                ? "https:" + value
-                : value.StartsWith("/", StringComparison.Ordinal) || !Uri.IsWellFormedUriString(value, UriKind.Absolute)
-                    ? new Uri(new Uri("https://kinogo-fun.tv/"), value).AbsoluteUri
-                    : value;
+            try
+            {
+                string candidate = value.StartsWith("//", StringComparison.Ordinal)
+                    ? "https:" + value
+                    : value.StartsWith("/", StringComparison.Ordinal) || !Uri.IsWellFormedUriString(value, UriKind.Absolute)
+                        ? new Uri(new Uri("https://kinogo-fun.tv/"), value).AbsoluteUri
+                        : value;
 
-            if (TryNormalizeKinogoPageUrl(candidate, out string normalized))
-                return normalized;
+                if (TryNormalizeKinogoPageUrl(candidate, out string normalized))
+                    return normalized;
+            }
+            catch { }
         }
 
         return null;
