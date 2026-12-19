@@ -107,7 +107,8 @@ URI в HLS playlist, включая URI-атрибуты тегов, разре�
 - video-request, video — факт входа в action, параметры маршрута без секретов, блокировка и запуск Playwright.
 - browser-fingerprint — фактические JS `navigator.userAgent`, `navigator.platform`, UA Client Hints, язык, размеры экрана/окна и DPR текущего Playwright page.
 - network-request, network-request-headers, network-response-headers, network-failed, network-movie-response, route-movie — запросы браузера, захват имён разрешённых заголовков без их значений, ошибки транспорта и форма ответа POST /movies/ без тела и значений полей.
-- network-response-403 — метаданные ответа и запроса; Origin/Referer выводятся только как scheme + authority, Authorization/Cookie/custom-header выводятся только как признаки наличия, значения секретных заголовков не печатаются.
+- network-response-403 — метаданные ответа и запроса; в response allowlist включён X-VD, Origin/Referer выводятся только как scheme + authority, Authorization/Cookie/custom-header выводятся только как признаки наличия, значения секретных заголовков не печатаются.
+- network-preflight — OPTIONS для userplay.live .m4s: status, Access-Control-Request-Method/Headers и Access-Control-Allow-* без полного URL.
 - route-iframe, network-iframe-response, player-navigation, player-page-error, player-console, player-websocket — загрузка страницы/iframe, ошибки JavaScript и WS.
 - player-websocket-frame — для control WebSocket с query-ключами sid/v/t записываются направление frame, JSON message type, имена полей, признаки edge_hash/playlist_hash и числовой ttl; значения токенов/hash и полное содержимое frame не логируются.
 - allplay-events — для POST /events записываются только безопасная сводка event_type/since/currentTime/paused/pauseDurationMs и HTTP status/Content-Type; токены, manifest URL и тело запроса не выводятся.
