@@ -1,22 +1,23 @@
-# Актуальное состояние — восстановление реального Kinogo → Aport flow (2026-12-19)
+# Актуальное состояние — получение Aport iframe из реального Kinogo HTML (2026-12-19)
 
 - Рабочая ветка: `fix/miragets-diag-lifecycle`.
-- Кодовые commits: `aa5550b4e36728899ed40c7db21e414969e2039a`, `fee7f383d0ccae404285dd5b2189309993ea5014`.
-- Изменён `mods/MirageTs/Controller.cs`: поиск URL страницы Kinogo в metadata data, сохранение его в hybrid cache по token_movie, открытие реальной страницы фильма в Playwright вместо главной Kinogo и синтетического iframe.
-- Aport iframe теперь должен загружаться из реального HTML Kinogo, с обоими query-параметрами, если они присутствуют в iframe URL.
-- URL допускается только с host `kinogo-fun.tv` или его поддоменом и путём `.html`; в логах выводится только endpoint без query.
-- Если URL Kinogo не найден в metadata, player завершает запуск с диагностикой вместо старого неполного запуска с одним `token_movie`.
-- Подтверждено по HAR: успешный Kinogo HTML содержит iframe URL с `token_movie` и `token`; успешный POST /movies использует `token` из iframe. Это основание для изменения, но не доказательство, что API metadata Lampac содержит URL страницы.
+- Кодовые commits: `261dca13911b97845ca0d6eec148cd3d9293c859` и `864bc6b64b705d095b9e272a42c1623f0dd749ca`.
+- В `Index()` изменён вызов `iframe()`: теперь передаётся URL исходной страницы Kinogo, а не только `token_movie`.
+- `iframe()` сначала загружает реальный HTML Kinogo, извлекает `iframe[data-src]`/`iframe[src]` Aport, требует оба query-параметра `token_movie` и `token`, затем запрашивает именно найденный iframe URL и извлекает `fileList`.
+- Прямой Aport GET только с `token_movie` больше не используется для получения списка озвучек.
+- Логируются только безопасные endpoint summaries; значения query не выводятся.
+- `Video()` и Playwright продолжают открывать реальную страницу Kinogo из metadata cache.
 
 Проверки:
-- GitHub Actions run `50510756894` для commit `fee7f383d0ccae404285dd5b2189309993ea5014`: на момент записи выполняется; compile job in_progress.
-- Runtime-проверка нового пути ещё не выполнялась.
-- Наличие Kinogo URL в фактическом metadata response не подтверждено; если поле отсутствует, потребуется определить поддерживаемый источник URL, а не генерировать slug из названия или ID.
+- Повторно прочитан обновлённый `Controller.cs`; проверены вызов `iframe(sourcePageUrl)`, порядок Kinogo GET → Aport iframe GET и regex атрибутов iframe.
+- GitHub Actions run `50511429647` для commit `864bc6b64b705d095b9e272a42c1623f0dd749ca`: queued на момент записи; результат сборки не подтверждён.
+- Runtime не проверен.
+- Критическое ограничение остаётся: наличие пригодного URL Kinogo в metadata API не подтверждено. Если `source_page_present=false`, текущий код не может найти страницу и playback по-прежнему не запустится. Нельзя считать исправление end-to-end готовым до проверки.
 
 Статусы:
-- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: изменение кода опубликовано в рабочей ветке.
-- В ПРОЦЕССЕ: CI build.
-- ЗАПЛАНИРОВАНО: после успешного CI проверить metadata source_page_present и реальную загрузку Kinogo HTML → Aport iframe → POST /movies.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: изменение кода отправлено в рабочую ветку и повторно прочитано из GitHub.
+- В ПРОЦЕССЕ: CI.
+- ЗАПЛАНИРОВАНО: после успешного CI runtime проверить metadata URL, Kinogo HTML, Aport iframe URL с обоими параметрами, POST `/movies` и media manifest.
 - Upstream `smersh16/lampac` не изменялся.
 
 ---
