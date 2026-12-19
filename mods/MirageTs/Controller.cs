@@ -75,6 +75,31 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return value.Length > 240 ? value.Substring(0, 240) : value;
     }
 
+    static string SafePostFieldNames(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "empty";
+        try
+        {
+            JToken body = JToken.Parse(value);
+            if (body is JObject obj)
+                return string.Join(",", obj.Properties().Select(p => Regex.Replace(p.Name, @"[^A-Za-z0-9_-]", string.Empty)).Where(n => n.Length > 0).Take(32));
+            return $"json_{body.Type.ToString().ToLowerInvariant()}";
+        }
+        catch
+        {
+            try
+            {
+                var form = HttpUtility.ParseQueryString(value);
+                var keys = form.AllKeys.Where(k => !string.IsNullOrWhiteSpace(k))
+                    .Select(k => Regex.Replace(k, @"[^A-Za-z0-9_-]", string.Empty))
+                    .Where(k => k.Length > 0).Take(32);
+                string names = string.Join(",", keys);
+                return names.Length > 0 ? names : "unparsed";
+            }
+            catch { return "unparsed"; }
+        }
+    }
+
     static string JsonShape(string value)
     {
         if (string.IsNullOrWhiteSpace(value)) return "empty";
@@ -686,10 +711,15 @@ public class MirageController : BaseOnlineController<ModuleConf>
     [HttpGet, Staticache(manually: true)]
     [Route("lite/mirage/video")]
     [Route("lite/mirage/video.m3u8")]
-    async public Task<ActionResult> Video(long id_file, string token_movie, bool play, string ts = null)
+    async public Task<ActionResult> Video(long id_file, string token_movie, bool play, string ts = null, string movie_route_test = null)
     {
         string traceId = CaptureTraceId();
-        Diag("video-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; id_file={id_file}; token_movie_present={!string.IsNullOrEmpty(token_movie)}; play={play}; ts_override={ts ?? "default"}");
+        string movieRouteTest = (movie_route_test ?? string.Empty).Trim().ToUpperInvariant();
+        if (movieRouteTest.Length > 0 && !new[] { "A", "B", "C" }.Contains(movieRouteTest))
+            return BadRequest("movie_route_test must be A, B or C");
+        if (movieRouteTest.Length > 0 && init?.debug != true)
+            return BadRequest("movie_route_test requires Mirage debug=true");
+        Diag("video-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; id_file={id_file}; token_movie_present={!string.IsNullOrEmpty(token_movie)}; play={play}; ts_override={ts ?? "default"}; movie_route_test={movieRouteTest.Length > 0 ? movieRouteTest : "disabled"}");
         bool blocked = await IsRequestBlocked(rch: false);
         Diag("video-request", $"blocked={blocked}");
         if (blocked) return badInitMsg;
@@ -711,7 +741,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         await playerLifecycleLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (curenthsl.id_file == id_file && curenthsl.token_movie == token_movie && curentUhd == uhd && page != null)
+            if (movieRouteTest.Length == 0 && curenthsl.id_file == id_file && curenthsl.token_movie == token_movie && curentUhd == uhd && page != null)
             {
                 hls = curenthsl.hls;
                 Diag("video", "reusing cached player session");
@@ -719,7 +749,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             else
             {
                 Diag("video", "starting Playwright player");
-                hls = await goMovie($"{init.linkhost}/?token_movie={token_movie}&token={init.token}", id_file, uhd, traceId);
+                hls = await goMovie($"{init.linkhost}/?token_movie={token_movie}&token={init.token}", id_file, uhd, traceId, movieRouteTest);
                 if (hls == null) { Diag("video", "failed: player did not capture HLS"); return OnError(); }
                 Diag("video", "player returned HLS");
 
@@ -1643,7 +1673,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     #region goMovie
-    async Task<string> goMovie(string uri, long id_file, bool uhd, string traceId)
+    async Task<string> goMovie(string uri, long id_file, bool uhd, string traceId, string movieRouteTest)
     {
         void PlayerDiag(string stage, string message) => Diag(stage, message, traceId);
         void PlayerDiagException(string stage, Exception ex) => DiagException(stage, ex, traceId);
@@ -1651,7 +1681,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         var movieStarted = Stopwatch.StartNew();
         PlaywrightBrowser browser = null;
         IPage sessionPage = null;
-        PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; endpoint={SafeEndpoint(uri)}");
+        PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; movie_route_test={movieRouteTest.Length > 0 ? movieRouteTest : "disabled"}; endpoint={SafeEndpoint(uri)}");
         try
         {
             // Replacing the Playwright page invalidates every resource ID from the previous
@@ -1890,7 +1920,23 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         string sourcePathId = "unknown", targetPathId = "unknown";
                         try { sourcePathId = Regex.Match(new Uri(route.Request.Url).AbsolutePath, @"/([0-9]+)$").Groups[1].Value; } catch { }
                         try { targetPathId = Regex.Match(new Uri(newUrl).AbsolutePath, @"/([0-9]+)$").Groups[1].Value; } catch { }
-                        PlayerDiag("route-movie", $"rewrite; source={SafeEndpoint(route.Request.Url)}; target={SafeEndpoint(newUrl)}; source_path_id={sourcePathId}; target_path_id={targetPathId}; rewrite_applied={!string.Equals(route.Request.Url, newUrl, StringComparison.Ordinal)}; id_file={id_file}; post_data_present={route.Request.PostData != null}");
+                        var originalHeaders = route.Request.Headers;
+                        bool borthPresent = originalHeaders.TryGetValue("borth", out var borthValue);
+                        string routeMode = movieRouteTest.Length > 0 ? movieRouteTest : "normal";
+                        string transport = routeMode == "C" || routeMode == "normal" ? "fetch" : "browser_continue";
+                        string postFields = SafePostFieldNames(route.Request.PostData);
+                        PlayerDiag("route-movie", $"test_mode={routeMode}; transport={transport}; source_path_id={sourcePathId}; target_path_id={targetPathId}; rewrite_applied={!string.Equals(route.Request.Url, newUrl, StringComparison.Ordinal)}; id_file={id_file}; post_data_present={route.Request.PostData != null}; post_fields={postFields}; borth_present={borthPresent}; borth_length={(borthPresent ? borthValue.Length : 0)}");
+
+                        if (routeMode == "A")
+                        {
+                            await route.ContinueAsync().ConfigureAwait(false);
+                            return;
+                        }
+                        if (routeMode == "B")
+                        {
+                            await route.ContinueAsync(new RouteContinueOptions { Url = newUrl }).ConfigureAwait(false);
+                            return;
+                        }
 
                         var fetchHeaders = route.Request.Headers;
                         fetchHeaders.TryAdd("accept-encoding", "gzip, deflate, br, zstd");
@@ -1977,7 +2023,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         Interlocked.Increment(ref moviePostResponses);
                         string movieBody = await response.TextAsync().ConfigureAwait(false);
                         string movieResponseType = response.Headers.TryGetValue("content-type", out var movieCt) ? movieCt : string.Empty;
-                        PlayerDiag("network-movie-response", $"status={response.Status}; content_type={movieResponseType}; body_chars={movieBody.Length}; {JsonShape(movieBody)}");
+                        var movieRequestHeaders = response.Request.Headers;
+                        var movieResponseHeaders = response.Headers;
+                        bool movieBorthPresent = movieRequestHeaders.TryGetValue("borth", out var movieBorth);
+                        string movieResponseHeaderNames = string.Join(",", movieResponseHeaders.Keys
+                            .Where(k => k.Equals("borth", StringComparison.OrdinalIgnoreCase) || k.Equals("pn", StringComparison.OrdinalIgnoreCase) ||
+                                k.StartsWith("pn-", StringComparison.OrdinalIgnoreCase))
+                            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase));
+                        PlayerDiag("network-movie-response", $"test_mode={(movieRouteTest.Length > 0 ? movieRouteTest : "normal")}; status={response.Status}; content_type={movieResponseType}; body_chars={movieBody.Length}; request_borth_present={movieBorthPresent}; request_borth_length={(movieBorthPresent ? movieBorth.Length : 0)}; response_header_names={movieResponseHeaderNames}; {JsonShape(movieBody)}");
                         return;
                     }
                     if (response.Request.Method == "GET" && response.Url.Contains("token_movie="))
