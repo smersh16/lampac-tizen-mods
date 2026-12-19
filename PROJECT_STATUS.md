@@ -27,7 +27,7 @@
 
 ### Проверки и фактический статус
 - GitHub Actions #298 для commit 12a8aee2 завершился failure: CS8076/CS8361 в двух interpolated strings; ошибка исправлена в commit 48759e79.
-- GitHub Actions #302 для исправленного commit 48759e79 поставлен в очередь; его результат ещё не получен.
+- GitHub Actions #302 для исправленного commit 48759e79 выполняется; checkout, setup .NET и Check JSON — success, Build every module — in_progress. Результат ещё не получен.
 - Поэтому компиляция актуального кода пока НЕ ПОДТВЕРЖДЕНА.
 - Runtime A/B/C ещё не запускался.
 - Точная причина CDN 403 не установлена.
