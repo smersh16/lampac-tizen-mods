@@ -547,7 +547,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             Diag("index", $"movie metadata received; token_movie_present={!string.IsNullOrEmpty(tokenMovie)}; source_page_present={!string.IsNullOrEmpty(sourcePageUrl)}; source_page_endpoint={SafeEndpoint(sourcePageUrl)}; {SafeSecretValueSummary("token_movie", tokenMovie)}; {SafePostSecretSummary(data.ToString(Formatting.None))}; {SafeDataFieldSummary(data)}");
             indexStage = "iframe";
             var iframeTimer = Stopwatch.StartNew();
-            var frame = await iframe(tokenMovie);
+            var frame = await iframe(sourcePageUrl);
             string allKeys = frame.all is JObject allObject ? string.Join(",", allObject.Properties().Select(p => p.Name).Take(32)) : "not-object";
             Diag("index", $"iframe result; success={frame.all != null}; active_present={frame.active != null}; all_type={frame.all?.Type.ToString() ?? "null"}; all_keys={allKeys}; elapsed_ms={iframeTimer.ElapsedMilliseconds}");
             if (frame.all == null)
@@ -1625,23 +1625,80 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
 
     #region iframe
-    async Task<(JToken all, JToken active)> iframe(string token_movie)
+    static bool TryExtractAportIframeUrl(string html, string sourcePageUrl, out string iframeUrl)
     {
-        if (string.IsNullOrEmpty(token_movie))
+        iframeUrl = null;
+        if (string.IsNullOrWhiteSpace(html) || string.IsNullOrWhiteSpace(sourcePageUrl))
+            return false;
+
+        foreach (Match frame in Regex.Matches(html, @"<iframe\\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+        {
+            Match attribute = Regex.Match(frame.Value, @"\\b(?:data-src|src)\\s*=\\s*(['""])(.*?)\\1", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            if (!attribute.Success)
+                continue;
+
+            string value = HttpUtility.HtmlDecode(attribute.Groups[2].Value)?.Trim();
+            if (string.IsNullOrWhiteSpace(value))
+                continue;
+
+            try
+            {
+                if (!Uri.TryCreate(new Uri(sourcePageUrl), value, out var candidate))
+                    continue;
+
+                if (!candidate.Host.StartsWith("aport-", StringComparison.OrdinalIgnoreCase) ||
+                    !candidate.Host.EndsWith(".allarknow.online", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var query = HttpUtility.ParseQueryString(candidate.Query);
+                if (string.IsNullOrWhiteSpace(query["token_movie"]) || string.IsNullOrWhiteSpace(query["token"]))
+                    continue;
+
+                iframeUrl = candidate.AbsoluteUri;
+                return true;
+            }
+            catch { }
+        }
+
+        return false;
+    }
+
+    async Task<(JToken all, JToken active)> iframe(string sourcePageUrl)
+    {
+        if (!TryNormalizeKinogoPageUrl(sourcePageUrl, out sourcePageUrl))
             return default;
 
-        string memKey = $"mirage:iframe:{token_movie}";
-        Diag("iframe", $"start; token_movie_present={!string.IsNullOrEmpty(token_movie)}; {SafeSecretValueSummary("token_movie", token_movie)}");
+        string memKey = $"mirage:iframe-page:{sourcePageUrl}";
+        Diag("iframe", $"start; source_page={SafeEndpoint(sourcePageUrl)}");
         if (!hybridCache.TryGetValue(memKey, out (JToken all, JToken active) cache))
         {
-            string json = null;
-            string uri = $"{init.linkhost}/?token_movie={token_movie}";
-            var requestStarted = Stopwatch.StartNew();
-            Diag("iframe", $"request endpoint={SafeEndpoint(uri)}");
+            string kinogoHtml = null;
+            string aportUrl = null;
+            var pageRequestStarted = Stopwatch.StartNew();
 
-            await httpHydra.GetSpan(uri, safety: true, addheaders: HeadersModel.Init(
-                ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"),
+            await httpHydra.GetSpan(sourcePageUrl, safety: true, addheaders: HeadersModel.Init(
+                ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
                 ("referer", "https://kinogo-fun.tv/"),
+                ("sec-fetch-dest", "document"),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-site", "same-origin"),
+                ("upgrade-insecure-requests", "1")
+            ),
+            spanAction: html =>
+            {
+                kinogoHtml = html;
+                TryExtractAportIframeUrl(html, sourcePageUrl, out aportUrl);
+            });
+
+            Diag("iframe", $"kinogo response; elapsed_ms={pageRequestStarted.ElapsedMilliseconds}; html_present={!string.IsNullOrEmpty(kinogoHtml)}; aport_iframe_present={!string.IsNullOrEmpty(aportUrl)}; aport_endpoint={SafeEndpoint(aportUrl)}");
+            if (string.IsNullOrEmpty(aportUrl))
+                return default;
+
+            string json = null;
+            var iframeRequestStarted = Stopwatch.StartNew();
+            await httpHydra.GetSpan(aportUrl, safety: true, addheaders: HeadersModel.Init(
+                ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8"),
+                ("referer", sourcePageUrl),
                 ("sec-fetch-dest", "iframe"),
                 ("sec-fetch-mode", "navigate"),
                 ("sec-fetch-site", "cross-site"),
@@ -1649,11 +1706,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
             ),
             spanAction: html =>
             {
-                json = Rx.Match(html, "fileList = JSON.parse\\('([^\n\r]+)'\\);");
+                json = Rx.Match(html, "fileList = JSON.parse\\('([^\\n\\r]+)'\\);");
             });
 
-            Diag("iframe", $"response; elapsed_ms={requestStarted.ElapsedMilliseconds}; fileList_found={!string.IsNullOrEmpty(json)}");
-            if (string.IsNullOrEmpty(json)) { Diag("iframe", "fileList not found"); return default; }
+            Diag("iframe", $"aport response; elapsed_ms={iframeRequestStarted.ElapsedMilliseconds}; fileList_found={!string.IsNullOrEmpty(json)}");
+            if (string.IsNullOrEmpty(json))
+                return default;
 
             try
             {
@@ -1662,14 +1720,18 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     return default;
 
                 cache = (root["all"], root["active"]);
-
                 hybridCache.Set(memKey, cache, cacheTime(40));
                 Diag("iframe", $"parsed; all_type={cache.all?.Type}; active_present={cache.active != null}");
             }
-            catch { return default; }
+            catch (Exception ex)
+            {
+                DiagException("iframe-parse", ex);
+                return default;
+            }
         }
+        else
+            Diag("iframe", "cache hit");
 
-        else Diag("iframe", "cache hit");
         return cache;
     }
     #endregion
