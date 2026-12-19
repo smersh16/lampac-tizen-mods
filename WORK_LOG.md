@@ -2342,3 +2342,52 @@ Git:
 3. Для каждого варианта безопасно сопоставить form field names, Borth presence/length, response JSON keys и presence flags `pnr/pnk/pnw/pnc`, control WS и manifest status.
 4. Отдельно отметить, что audio/subtitle отсутствуют в последующих POST HAR запросах, и проверить, соответствует ли это выбранному варианту в runtime.
 5. Не делать вывод о причине 403 до результата контролируемого сравнения.
+
+## 2026-12-19 — Переключение штатного POST /movies на вариант B
+
+Цель:
+- Сделать браузерный URL rewrite (вариант B) штатным способом отправки запроса Kinogo `/movies/{id}` вместо `Route.FetchAsync`, чтобы проверить его на сервере без диагностического query.
+
+Выполнено:
+- В `mods/MirageTs/Controller.cs` изменена маршрутизация POST `/movies/`:
+  - `movie_route_test` не задан (`routeMode=normal`) — `ContinueAsync(new RouteContinueOptions { Url = newUrl })`;
+  - `movie_route_test=B` — тот же browser Continue URL rewrite;
+  - `movie_route_test=A` — исходный URL через `ContinueAsync()`;
+  - `movie_route_test=C` — прежний `FetchAsync` + `FulfillAsync`.
+- Лог transport теперь отражает `browser_continue` для normal/A/B и `fetch` только для C.
+- Не менялись POST body, заголовки, UA, Borth, CDN handling, seek или playback lifecycle.
+
+Изменённые файлы:
+- `mods/MirageTs/Controller.cs`.
+- `PROJECT_STATUS.md`.
+- `WORK_LOG.md`.
+
+Команды и проверки:
+- Повторно прочитан актуальный branch ref до изменения: HEAD `9e98e9464f987ba8c77d4b91ae5ad4c8813dd423`.
+- Controller до изменения blob SHA `a57568e4202584428c793ea342c16442ffefdb00`.
+- После изменения GitHub commit `b9af94f79ed54cd17ddac013ba59a4ff3498b991`, blob SHA `6704b48dd20798fb41422bdee5379546ffdb65c6`.
+- Файл повторно прочитан из GitHub; ветвление normal/B/A/C подтверждено по исходному тексту.
+- CI и серверный runtime для нового commit пока не проверены.
+
+Фактические результаты:
+- Обычный режим теперь использует вариант B, а не C.
+- Диагностические A и C сохранены для контролируемого сравнения.
+
+Обнаруженные проблемы:
+- Прежние 403 и `X-VD: token_decrypt` не объяснены окончательно.
+- Успешная компиляция нового commit и runtime ещё не подтверждены.
+
+Принятые решения:
+- Не менять сопутствующие заголовки/транспортные параметры и не смешивать несколько экспериментов.
+- Первый серверный тест выполнять штатным запросом без `movie_route_test`; по логу удостовериться, что `routeMode=normal` использовал `browser_continue`.
+
+Статус:
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: изменение отправлено в указанную ветку и проверено повторным чтением.
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: сборка (ожидает CI).
+- ЗАПЛАНИРОВАНО: серверный runtime.
+
+Коммит:
+- `b9af94f79ed54cd17ddac013ba59a4ff3498b991`.
+
+Следующий шаг:
+- Проверить CI для commit, затем развернуть ветку и снять безопасный runtime log штатного B.
