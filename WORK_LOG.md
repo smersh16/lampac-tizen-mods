@@ -1857,3 +1857,77 @@ Git:
 
 Следующий шаг:
 Не вносить изменения в `smersh16/lampac`. Дальнейшую работу вести только в согласованном репозитории Mirage.
+
+
+## [2026-12-19] — Playwright lifecycle, Datavex ping и диагностика CDN 403
+
+Цель:
+Устранить подтверждённые проблемы владения Playwright BrowserContext и гонки player session; добавить безопасную телеметрию Datavex ping и собрать недостающий контекст для расследования CDN 403. Синхронизировать документацию с фактической EXTINF seek-логикой.
+
+Выполнено:
+- В MirageController сохранён PlaywrightBrowser, владеющий активной player page. При замене сессии, неудачном создании page, initial capture timeout, исключении и отсутствии master playlist выполняются закрытие page и PlaywrightBrowser.Dispose() для BrowserContext.
+- Создание/замена player session и idle cleanup используют общий SemaphoreSlim; таймер больше не закрывает страницу параллельно с заменой player session.
+- Обработчики goMovie() и fallback привязаны к локальной sessionPage, а не к изменяемому глобальному page. Это предотвращает обращение callback старой страницы к новой странице; fallback принимает page конкретной сессии.
+- DatavexProbe также сохраняет и освобождает PlaywrightBrowser. В основном плеере и probe добавлена диагностика https://api.datavex.ws/ping/: запрос, UTC/относительное время, method, status, duration, Content-Type или ошибка транспорта. Probe возвращает ping_events; URL, query, cookie, токены и тело ping не записываются.
+- Для диагностики fingerprint добавлен browser-fingerprint: JS navigator.userAgent, navigator.platform, UA Client Hints, язык, размеры экрана/окна и DPR.
+- В диагностике HTTP 403 добавлены безопасные атрибуты Origin/Referer только в форме scheme + authority, а Authorization/Cookie/Accepts-Controls/Authorizations — только признаки наличия. Значения этих заголовков не выводятся.
+- README исправлен: seek использует накопленные EXTINF с preroll до 4 секунд; старая формула segment_index * 6 - 10 больше не описывается как действующая. Добавлены lifecycle, ping, fingerprint и безопасная 403 диагностика.
+
+Изменённые файлы:
+- mods/MirageTs/Controller.cs
+- mods/MirageTs/README.md
+
+Коммиты кода:
+- 305786edfe5e8da42b61422d1b2843948aa1e41a — владение BrowserContext, lifecycle gate, первичная ping-диагностика.
+- 635a3d9609a68f8cdf159db519a1bf5ed49743fb — привязка callback/fallback к странице конкретной сессии.
+- 1a818accab733912dd7237e63f6c233cc571d60c — browser fingerprint и безопасный контекст 403.
+- ff012e6b60c4406bbccd359eac575e11efb947fc — полный безопасный fingerprint в диагностике.
+- c50ec2e77a9518ea924368d32517a537740db5c3 — исправление типизации out-параметров в ping callback.
+- 9ac3cb559d9ad105300cae8efb911c132c38bc7a — защита probe callbacks и синхронизация сброса session tuple.
+- Документация: 53046f511f13fe0889028d37429e71d5067f7d4e, 8e17cee9a4baf1a72995aa39224080e38b9250de.
+
+Команды и проверки:
+- GitHub fetch исходников и документации рабочей ветки; повторное чтение изменённого Controller.cs и README.
+- GitHub Actions #245 на commit 305786e завершился failure: две ошибки CS1503 — out _ связывался с параметром события типа object, а не с discard/out long.
+- GitHub Actions #246 на commit 635a3d9 также завершился failure с теми же двумя ошибками, поскольку исправление ещё не вошло в этот commit.
+- В commit c50ec2e обе операции заменены на типизированный out long; для более поздних commits #250/#251 и последующих запусков CI на момент записи ещё выполняется. Итоговый успешный build пока НЕ подтверждён.
+- CI workflow собирает модуль против checkout lampac-nextgen/lampac; это компиляционная проверка, не runtime-тест воспроизведения.
+- Проверка исходного контракта upstream Playwright: PlaywrightBrowser.Dispose() вызывает закрытие BrowserContext при keepopen:false; upstream репозиторий не изменялся в этом этапе.
+
+Фактические результаты:
+- Ошибка компиляции первого патча обнаружена по CI, локализована и исправлена в отдельном commit.
+- В коде теперь предусмотрены безопасные события ping и диагностические поля, но фактические HTTP-статусы/интервалы ping можно получить только после запуска обновлённого модуля на целевой установке.
+- browser-fingerprint и расширенная 403 диагностика ещё не имеют runtime-лога для анализа.
+- Никакой причинной связи ping с сохранением CDN-сессии или устранением 403 пока не установлено.
+- CDN header policy, CORS suppression и Mirage.headers не менялись; для этого всё ещё требуется runtime-сопоставление.
+
+Обнаруженные проблемы / ограничения:
+- GitHub Actions на исправленном HEAD ещё не завершился успешно на момент этой записи.
+- Runtime-проверка BrowserContext cleanup, последовательности player A → player B и поведения idle timer не выполнялась.
+- Не проверено, как часто Datavex действительно отправляет ping, какие статусы возвращаются и сохраняется ли ping во время длительной паузы.
+- Не установлено, является ли ping условием поддержания CDN playback session.
+- 403 fingerprint/origin diagnostics должны быть сняты после развёртывания; причина nginx 403 остаётся неизвестной.
+
+Принятые решения:
+- Не менять smersh16/lampac и не менять CDN header policy на основании неполных логов.
+- Не считать ping обязательным heartbeat до подтверждения по фактическим запросам/ответам.
+- Сохранить только безопасные метаданные; не логировать URL, query, Authorization/Cookie values или тела ping.
+- После CI перейти к runtime-проверке; затем решать, нужны ли дополнительные изменения.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: изменения Controller.cs и README опубликованы.
+- В ПРОЦЕССЕ: CI для последнего исправленного кода.
+- НЕ ПРОВЕРЕНО: runtime cleanup, ping, fingerprint, CDN 403.
+- НЕ ПОДТВЕРЖДЕНО: связь ping с 403/долгой паузой.
+
+Git:
+- Репозиторий: smersh16/lampac-tizen-mods.
+- Ветка: fix/miragets-diag-lifecycle.
+- HEAD на момент начала обновления документации: 8e17cee9a4baf1a72995aa39224080e38b9250de; дальнейший commit документации WORK_LOG будет указан после публикации.
+- Upstream smersh16/lampac не изменялся.
+
+Следующий шаг:
+1. Дождаться CI на исправленном коде и устранить оставшиеся ошибки, если появятся.
+2. Развернуть собранный модуль и получить browser-fingerprint, datavex-ping, network-response-403.
+3. Сопоставить интервалы ping с pause/resume и ответами CDN.
+4. Только после этого принимать решение по заголовкам, fingerprint и дальнейшим сетевым изменениям.
