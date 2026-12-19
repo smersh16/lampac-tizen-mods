@@ -2117,3 +2117,53 @@ Git:
 - GitHub Actions #285 завершился success на code commit 0317da606d2f66aa08e9d54977ee3a7ac70516e6; Build every module = success.
 - После da085b92 кодовые изменения не вносились; последующие изменения только документационные.
 - Runtime не выполнялся. CI подтверждает компиляцию, но не подтверждает, что CDN 403 устранён.
+
+
+## 2026-12-19 — Контролируемый A/B/C-тест маршрута /movies
+
+Цель:
+- Разделить влияние переписывания numeric ID и способа отправки POST /movies на получение AllPlay-конфигурации.
+
+Основание:
+- Успешный HAR содержит POST /movies/890602 с Borth и ответом с pnr/pnk/pnw/pnc.
+- Неуспешный runtime log7 показывает исходный source_path_id=890602, target_path_id=890537, rewrite_applied=true; /movies response не содержит pnr/pnk/pnw/pnc.
+- В текущей реализации MirageTs этот POST проходит через Route.FetchAsync с переписанным URL. Поэтому предыдущие данные не позволяли отдельно проверить ID rewrite и transport.
+
+Выполнено:
+- Добавлен временный query-параметр movie_route_test для GET /lite/mirage/video; режимы требуют debug=true и проверяемое значение A/B/C.
+- A: исходный path ID без переписывания, браузерный Route.ContinueAsync().
+- B: целевой id_file через Route.ContinueAsync(new RouteContinueOptions { Url = newUrl }).
+- C: целевой id_file через прежний Route.FetchAsync.
+- При активном тестовом режиме принудительно создаётся новая player session, чтобы не получить ранее закешированный HLS.
+- Добавлена безопасная диагностика имён корневых полей JSON POST body, наличия/длины Borth, HTTP status, корневых JSON keys и имён response headers Borth/pn. Значения body, Borth, token и response headers не логируются.
+- Обычный режим без movie_route_test оставлен на прежнем Route.FetchAsync пути.
+- Обновлена документация MirageTs с описанием режимов и порядка запуска.
+
+Изменённые файлы:
+- mods/MirageTs/Controller.cs
+- mods/MirageTs/README.md
+
+Коммиты:
+- 3c68d597349b07e8c4bf8c1b9233e9b7fa8d4c36 — первичная реализация A/B/C.
+- 12a8aee2d878a25a676e19ecd673560920578ae7 — исключён небезопасный fallback-разбор POST body; диагностируются только JSON property names.
+- 0b3356488aa26536d98e5e3181714bc44dfdc947 — документация режимов.
+
+Проверки:
+- GitHub Actions #297 для первичной реализации и #298 для актуального кода запущены; на момент записи выполняются.
+- Шаги checkout, setup .NET и Check JSON в #298 завершились success; Build every module ещё выполняется.
+- Runtime-тесты A/B/C не запускались.
+- Изменения в upstream smersh16/lampac не вносились.
+
+Фактические результаты:
+- Пока подтверждено только наличие трёх раздельных ветвей выполнения в коде; результат компиляции ожидается от CI.
+- Причина CDN 403 остаётся неустановленной до получения runtime-логов A/B/C.
+
+Статус:
+- ВЫПОЛНЕНО, НО НЕ ПРОВЕРЕНО: диагностический код и документация опубликованы.
+- В ПРОЦЕССЕ: CI актуального кода.
+- ЗАПЛАНИРОВАНО: выполнить A, B и C с одинаковыми id_file/token_movie и сопоставить /movies config, control WS и manifest status.
+
+Следующий шаг:
+- Дождаться GitHub Actions #298.
+- При успешной сборке развернуть этот диагностический модуль и выполнить три отдельные попытки A/B/C с одним token_movie и id_file.
+- Передавать только очищенный фрагмент [Mirage], не URL и не секретные значения.
