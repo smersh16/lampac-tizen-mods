@@ -17,8 +17,8 @@
 
 Команды и проверки:
 - Перед началом проверены ветка и HEAD `ee9b387c7e5af31ca9524aaf87356fb60b168725`.
-- Последний кодовый commit: `e62d7b0780ee2ae84280545dcfb339ea69738a62`.
-- Controller blob SHA после повторного чтения: `42c5b2d6d314374d08deaf43c8a59588a67c76f9`.
+- Последний кодовый commit: `9c1d92258b3d2896d7760e883e31dcf8823e5024`.
+- Controller blob SHA после повторного чтения: `1c8771ab62bc9f2e74fa63289746d6c919a23abb`.
 - Проверены участки helper-методов и места вызова; C# build не запускался.
 - GitHub Actions API для последнего code commit вернул `total_count=0`; workflow run отсутствует в доступном результате.
 
