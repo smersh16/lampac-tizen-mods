@@ -78,12 +78,34 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static string SafePostFieldNames(string value)
     {
         if (string.IsNullOrWhiteSpace(value)) return "empty";
+
         try
         {
             JToken body = JToken.Parse(value);
             if (body is JObject obj)
                 return string.Join(",", obj.Properties().Select(p => Regex.Replace(p.Name, @"[^A-Za-z0-9_-]", string.Empty)).Where(n => n.Length > 0).Take(32));
             return $"json_{body.Type.ToString().ToLowerInvariant()}";
+        }
+        catch { }
+
+        // Form-urlencoded bodies may contain credentials and signed values.
+        // Parse them only to obtain decoded field names; never read or log values.
+        if (value.IndexOf('=') < 0) return "non_json_body";
+
+        try
+        {
+            var fields = HttpUtility.ParseQueryString(value);
+            var names = fields.AllKeys
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Select(name => Regex.Replace(name, @"[^A-Za-z0-9_-]", string.Empty))
+                .Where(name => name.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(32)
+                .ToArray();
+
+            return names.Length > 0
+                ? $"form_urlencoded:{string.Join(",", names)}"
+                : "form_urlencoded_empty";
         }
         catch { return "non_json_body"; }
     }
