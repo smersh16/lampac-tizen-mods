@@ -1911,7 +1911,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         var originalHeaders = route.Request.Headers;
                         bool borthPresent = originalHeaders.TryGetValue("borth", out var borthValue);
                         string routeMode = movieRouteTest.Length > 0 ? movieRouteTest : "normal";
-                        string transport = routeMode == "C" || routeMode == "normal" ? "fetch" : "browser_continue";
+                        string transport = routeMode == "C" ? "fetch" : "browser_continue";
                         string postFields = SafePostFieldNames(route.Request.PostData);
                         PlayerDiag("route-movie", $"test_mode={routeMode}; transport={transport}; source_path_id={sourcePathId}; target_path_id={targetPathId}; rewrite_applied={!string.Equals(route.Request.Url, newUrl, StringComparison.Ordinal)}; id_file={id_file}; post_data_present={route.Request.PostData != null}; post_fields={postFields}; borth_present={borthPresent}; borth_length={(borthPresent ? borthValue.Length : 0)}");
 
@@ -1920,7 +1920,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                             await route.ContinueAsync().ConfigureAwait(false);
                             return;
                         }
-                        if (routeMode == "B")
+                        if (routeMode == "B" || routeMode == "normal")
                         {
                             await route.ContinueAsync(new RouteContinueOptions { Url = newUrl }).ConfigureAwait(false);
                             return;
