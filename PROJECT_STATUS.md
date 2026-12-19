@@ -1,23 +1,17 @@
-# Актуальное состояние — получение Aport iframe из реального Kinogo HTML (2026-12-19)
+# Актуальное состояние — исправление компиляции Aport iframe parser (2026-12-19)
 
 - Рабочая ветка: `fix/miragets-diag-lifecycle`.
-- Кодовые commits: `261dca13911b97845ca0d6eec148cd3d9293c859` и `864bc6b64b705d095b9e272a42c1623f0dd749ca`.
-- В `Index()` изменён вызов `iframe()`: теперь передаётся URL исходной страницы Kinogo, а не только `token_movie`.
-- `iframe()` сначала загружает реальный HTML Kinogo, извлекает `iframe[data-src]`/`iframe[src]` Aport, требует оба query-параметра `token_movie` и `token`, затем запрашивает именно найденный iframe URL и извлекает `fileList`.
-- Прямой Aport GET только с `token_movie` больше не используется для получения списка озвучек.
-- Логируются только безопасные endpoint summaries; значения query не выводятся.
-- `Video()` и Playwright продолжают открывать реальную страницу Kinogo из metadata cache.
-
-Проверки:
-- Повторно прочитан обновлённый `Controller.cs`; проверены вызов `iframe(sourcePageUrl)`, порядок Kinogo GET → Aport iframe GET и regex атрибутов iframe.
-- GitHub Actions run `50511429647` для commit `864bc6b64b705d095b9e272a42c1623f0dd749ca`: queued на момент записи; результат сборки не подтверждён.
-- Runtime не проверен.
-- Критическое ограничение остаётся: наличие пригодного URL Kinogo в metadata API не подтверждено. Если `source_page_present=false`, текущий код не может найти страницу и playback по-прежнему не запустится. Нельзя считать исправление end-to-end готовым до проверки.
+- Предыдущий CI run `50511429647` завершился failure при сборке Mirage: `Rx.Match` возвращает `ReadOnlySpan<char>`, а код присваивал результат в `string` и передавал его в string API.
+- Исправлено: результат `Rx.Match(...)` явно преобразуется через `.ToString()`.
+- Исправление: commit `7d9fe33d3649215259a643385977f1c9f8fb4e13`.
+- Последний branch HEAD на момент записи: `7d9fe33d3649215259a643385977f1c9f8fb4e13`.
+- Новый CI run `50511894728` запущен, пока queued; компиляция после исправления не подтверждена.
+- Runtime Kinogo → Aport не проверен. Наличие URL Kinogo в metadata API также не подтверждено.
 
 Статусы:
-- ВЫПОЛНЕНО И ПРОВЕРЕНО: изменение кода отправлено в рабочую ветку и повторно прочитано из GitHub.
-- В ПРОЦЕССЕ: CI.
-- ЗАПЛАНИРОВАНО: после успешного CI runtime проверить metadata URL, Kinogo HTML, Aport iframe URL с обоими параметрами, POST `/movies` и media manifest.
+- ВЫПОЛНЕНО И ПРОВЕРЕНО: причина предыдущего CI failure установлена по job log; исправление внесено и прочитано обратно из GitHub.
+- В ПРОЦЕССЕ: новый CI.
+- ЗАПЛАНИРОВАНО: после успешного CI runtime проверить metadata URL → Kinogo HTML → Aport iframe → `fileList` → playback.
 - Upstream `smersh16/lampac` не изменялся.
 
 ---
