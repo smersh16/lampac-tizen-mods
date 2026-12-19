@@ -624,9 +624,10 @@ public class MirageController : BaseOnlineController<ModuleConf>
         }
 
         var session = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string name in new[] { "origin", "referer" })
-            if (safe.TryGetValue(name, out string value))
-                session[name] = value;
+        // Сегменты, которые плеер ещё не запрашивал, получают заголовки только из сессии:
+        // передаём все разрешённые, включая user-agent, чтобы fallback совпадал с запросом плеера.
+        foreach (var header in safe)
+            session[header.Key] = header.Value;
 
         string authority = ResourceAuthority(resourceUrl);
         if (session.Count > 0 && !string.IsNullOrEmpty(authority))
