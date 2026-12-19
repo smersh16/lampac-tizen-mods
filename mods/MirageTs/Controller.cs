@@ -1576,7 +1576,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                             devicePixelRatio: window.devicePixelRatio
                         });
                     }").ConfigureAwait(false);
-                    PlayerDiag("browser-fingerprint", SafeDiagnosticText(fingerprint));
+                    PlayerDiag("browser-fingerprint", fingerprint);
                 }
                 catch (Exception fingerprintEx) { PlayerDiagException("browser-fingerprint", fingerprintEx); }
             }
