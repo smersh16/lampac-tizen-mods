@@ -118,8 +118,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static string SafeTextSecretSummary(string text)
     {
         if (string.IsNullOrEmpty(text)) return "text_secrets=empty";
-        var matches = Regex.Matches(text, @"(?i)['""]?(token_movie|token|sid|pnk|pnr|pnw|pnc|borth|refToken|loadId)['""]?\s*[:=]\s*['""]?([^&\s,;'"><]+)");
-        var summaries = matches.Cast<Match>().Take(24).Select(m => SafeSecretValueSummary(m.Groups[1].Value, Uri.UnescapeDataString(m.Groups[2].Value)));
+        var matches = Regex.Matches(text, @"(?i)['""]?(token_movie|token|sid|pnk|pnr|pnw|pnc|borth|refToken|loadId)['""]?\s*[:=]\s*([^&\s,;<>]+)");
+        var summaries = matches.Cast<Match>().Take(24).Select(m => SafeSecretValueSummary(m.Groups[1].Value, Uri.UnescapeDataString(m.Groups[2].Value.Trim('"', '\''))));
         return string.Join("; ", summaries);
     }
 
