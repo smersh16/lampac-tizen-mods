@@ -2013,3 +2013,11 @@ Git:
 - README commit: a34836a9d05530db4ee7ca8f36c4f51f6938b494.
 - CI для 6ca9eee3 и последующих изменений b0f9a817 на момент записи ещё не завершён; runtime idle/ping/WS проверка не выполнялась.
 - Граница: обновление lastreq доказывает только наличие сетевой/WS активности, но не валидность HLS token и не успешную авторизацию CDN. Это подтверждается только config_update frame и последующим успешным media GET.
+
+
+## Дополнение — подтверждение сборки activity keepalive и AllPlay events
+
+- GitHub Actions #271 завершился success на commit b0f9a8178b2df5c8febd42add0e8982697c9c6bb. Build every module завершился Build succeeded / 0 Error(s).
+- Это подтверждает компиляцию TouchPlayerSession, обновления idle timestamp по Request/WS frames и безопасной сводки POST /events.
+- Следующий code commit fca43fc377c299519e63c4d526e40f2809176f6d добавил отдельную диагностику OPTIONS preflight для userplay.live .m4s и X-VD в allowlist 403 response headers. CI #275 для него ещё выполняется.
+- Последний README commit 47157224b0f139a8e39ce1786eb0f5295c530d65 документирует network-preflight; его CI #276 ожидает выполнения.
