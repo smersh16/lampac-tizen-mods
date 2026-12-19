@@ -722,15 +722,18 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
     static bool TryReserveSeek(int seek, out bool retry)
     {
-        lock (seekLocker)
+        lock (locker)
         {
             retry = curenthsl.lastseek == seek;
-            if (retry && DateTime.UtcNow - lastSeekAt < TimeSpan.FromSeconds(8))
-                return false;
+            lock (seekLocker)
+            {
+                if (retry && DateTime.UtcNow - lastSeekAt < TimeSpan.FromSeconds(8))
+                    return false;
 
-            curenthsl.lastseek = seek;
-            lastSeekAt = DateTime.UtcNow;
-            return true;
+                curenthsl.lastseek = seek;
+                lastSeekAt = DateTime.UtcNow;
+                return true;
+            }
         }
     }
 
@@ -2010,7 +2013,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 }
                 try { browser?.Dispose(); } catch (Exception disposeEx) { PlayerDiagException("player-dispose", disposeEx); }
                 browser = null;
-                curenthsl = default;
+                lock (locker) curenthsl = default;
                 curentUhd = false;
                 MirageResourceCache.Clear();
                 resourceFallbackHeaders.Clear();
@@ -2054,7 +2057,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             }
             try { browser?.Dispose(); } catch (Exception disposeEx) { PlayerDiagException("player-dispose", disposeEx); }
             browser = null;
-            curenthsl = default;
+            lock (locker) curenthsl = default;
             curentUhd = false;
             MirageResourceCache.Clear();
             resourceFallbackHeaders.Clear();
