@@ -416,6 +416,56 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return true;
     }
 
+    // Страница Kinogo вставляет плеер как <iframe data-src=...> и грузит его по IntersectionObserver.
+    // В headless-браузере iframe может оказаться вне окна просмотра и не загрузиться — прокручиваем к нему,
+    // а если сайт не подставил src сам, выставляем src = data-src (то же делает ленивый загрузчик).
+    async Task TriggerLazyPlayerIframeAsync(IPage lazyPage, string traceId)
+    {
+        try
+        {
+            for (int attempt = 0; attempt < 24; attempt++)
+            {
+                await Task.Delay(500).ConfigureAwait(false);
+                if (lazyPage.IsClosed) return;
+
+                string state = await lazyPage.EvaluateAsync<string>(@"() => {
+                    const f = document.querySelector('iframe[data-src]');
+                    if (!f) return 'none';
+                    if (f.getAttribute('src')) return 'loaded';
+                    f.scrollIntoView({ block: 'center' });
+                    return 'scrolled';
+                }").ConfigureAwait(false);
+
+                if (state == "none") continue;
+
+                if (state == "loaded")
+                {
+                    Diag("player-iframe", $"attempt={attempt}; state=loaded", traceId);
+                    return;
+                }
+
+                await Task.Delay(1500).ConfigureAwait(false);
+                if (lazyPage.IsClosed) return;
+
+                string forced = await lazyPage.EvaluateAsync<string>(@"() => {
+                    const f = document.querySelector('iframe[data-src]');
+                    if (!f) return 'gone';
+                    if (f.getAttribute('src')) return 'loaded_after_scroll';
+                    f.setAttribute('src', f.getAttribute('data-src'));
+                    return 'src_forced';
+                }").ConfigureAwait(false);
+                Diag("player-iframe", $"attempt={attempt}; state=scrolled; result={forced}", traceId);
+                return;
+            }
+
+            Diag("player-iframe", "iframe[data-src] not found on page", traceId);
+        }
+        catch (Exception ex)
+        {
+            DiagException("player-iframe", ex, traceId);
+        }
+    }
+
     static string NormalizeTitleForMatch(string value)
         => new string((value ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
 
@@ -2529,6 +2579,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
             PlayerDiag("player-navigation", $"goto_requested; endpoint={SafeEndpoint(sourcePageUrl)}");
             PlaywrightBase.GotoAsync(sessionPage, sourcePageUrl);
+            _ = TriggerLazyPlayerIframeAsync(sessionPage, traceId);
 
             try { await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
             catch (TimeoutException)
