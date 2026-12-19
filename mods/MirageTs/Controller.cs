@@ -1631,9 +1631,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
         if (string.IsNullOrWhiteSpace(html) || string.IsNullOrWhiteSpace(sourcePageUrl))
             return false;
 
-        foreach (Match frame in Regex.Matches(html, @"<iframe\\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+        foreach (Match frame in Regex.Matches(html, @"<iframe\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Singleline))
         {
-            Match attribute = Regex.Match(frame.Value, @"\\b(?:data-src|src)\\s*=\\s*(['""])(.*?)\\1", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            Match attribute = Regex.Match(frame.Value, @"\b(?:data-src|src)\s*=\s*(['""])(.*?)\1", RegexOptions.IgnoreCase | RegexOptions.Singleline);
             if (!attribute.Success)
                 continue;
 
