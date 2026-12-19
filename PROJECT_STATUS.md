@@ -1,5 +1,20 @@
 # PROJECT_STATUS
 
+Дата обновления: 2026-12-19
+
+## Актуальное обновление — 2026-12-19: анализ lampac_logs_6.txt
+
+- Последний подтверждённый commit рабочей ветки по стартовому логу ModuleRepository: `68e776fc3bc0b3dddb40d3be37a9c7e6d2d0bb19`. Этот commit только переименовывает локальные переменные в диагностике HTTP 403 (исправление CS0136); он не меняет сетевое поведение. В log6 модуль MirageTs успешно скомпилирован и загружен.
+- Исследовательский файл `mirage/lampac_logs_6.txt`, blob SHA `9fbb28f2b4b1c4c2ab6f3b0f8a649d80d040b31e`.
+- После запуска сервера запрос `id_file=890537` снова создаёт новую Playwright page, получает свежий JSON с `hls_fields_present=True`, но все три manifest GET (userplay.live, play-revers.live, reserve-stream.com) получают 403. Далее `all manifest URLs exhausted`, `master_present=false`, `captured_resources=0`, `initial_capture_timeout`, HTTP 503.
+- Для всех трёх manifest 403 диагностика показывает `server=nginx`, `content-length=548` и стандартную HTML-страницу nginx 403. В показанных заголовках нет `cf-ray`, `cf-mitigated`, `via`, `x-cache`; `X-VD: origin_mismatch` не зафиксирован. Это отличается от ранее исследованных A/B 403 с `X-VD: origin_mismatch`; считать причины одинаковыми нельзя.
+- Запросы manifest отправляет Playwright-контекст с UA Chrome 131. Входящий HTTP-запрос к Lampac имеет UA Chrome 159. Это не один и тот же User-Agent: исходный код Lampac Chromium задаёт `BrowserNewContextOptions.UserAgent = Http.UserAgent`, где `Http.UserAgent` и client hints зафиксированы на Chrome 131. Само различие не доказывает причину 403.
+- Для этого запуска подтверждено: получение JSON от endpoint `/movies/` успешно (HTTP 200), а отказы происходят на последующих CDN manifest GET. Полные подписанные URL, значения Origin/Referer и причина nginx 403 в log6 не раскрыты.
+- Следовательно, перезапуск не устранил отказ в данном запуске. Ошибка извлечения видео причинно следует за тремя manifest 403; внутренняя причина отказа nginx пока не установлена.
+- Отдельный кодовый риск для последующего аудита: MirageTs создаёт PlaywrightBrowser локально и вызывает `NewPageAsync(... keepopen:false)`, но в исследованном `goMovie()` закрывает только `IPage`; явного `PlaywrightBrowser.Dispose()` / закрытия созданного BrowserContext в этом пути не видно. Это возможный lifecycle/resource leak, но log6 не доказывает его связь с manifest 403.
+- Следующий шаг: получить/зафиксировать безопасные атрибуты именно трёх manifest запросов — наличие и значения Origin, Referer (без query/path-секретов), Sec-Fetch-Site/Mode, фактический proxy/egress и полный набор response headers; затем сопоставить с A/B матрицей. Не менять header policy по одному этому логу.
+
+
 Дата обновления: 2026-12-18
 
 ## Проект
