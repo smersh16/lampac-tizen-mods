@@ -166,7 +166,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 var idleBrowser = playerBrowser;
                 page = null;
                 playerBrowser = null;
-                curenthsl = default;
+                lock (locker) curenthsl = default;
                 curentUhd = false;
                 lock (seekLocker) lastSeekAt = DateTime.MinValue;
                 MirageResourceCache.Clear();
@@ -1364,20 +1364,27 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
             probePage.Request += (_, request) =>
             {
-                if (!IsDatavexPing(request.Url)) return;
-                long started = Stopwatch.GetTimestamp();
-                pingRequests[request] = started;
-                lock (pingEvents)
-                    pingEvents.Add(new JObject { ["event"] = "request", ["method"] = request.Method, ["at_ms"] = probeTimer.ElapsedMilliseconds });
-                ProbeDiag("datavex-ping", $"request; method={request.Method}; at_ms={probeTimer.ElapsedMilliseconds}");
+                try
+                {
+                    if (!IsDatavexPing(request.Url)) return;
+                    pingRequests[request] = Stopwatch.GetTimestamp();
+                    lock (pingEvents)
+                        pingEvents.Add(new JObject { ["event"] = "request", ["method"] = request.Method, ["at_ms"] = probeTimer.ElapsedMilliseconds });
+                    ProbeDiag("datavex-ping", $"request; method={request.Method}; at_ms={probeTimer.ElapsedMilliseconds}");
+                }
+                catch (Exception ex) { ProbeDiagException("datavex-ping", ex); }
             };
             probePage.RequestFailed += (_, request) =>
             {
-                if (!IsDatavexPing(request.Url)) return;
-                pingRequests.TryRemove(request, out long ignoredPingTimestamp);
-                lock (pingEvents)
-                    pingEvents.Add(new JObject { ["event"] = "failed", ["method"] = request.Method, ["failure"] = SafeDiagnosticText(request.Failure), ["at_ms"] = probeTimer.ElapsedMilliseconds });
-                ProbeDiag("datavex-ping", $"failed; method={request.Method}; failure={SafeDiagnosticText(request.Failure)}");
+                try
+                {
+                    if (!IsDatavexPing(request.Url)) return;
+                    pingRequests.TryRemove(request, out long ignoredPingTimestamp);
+                    lock (pingEvents)
+                        pingEvents.Add(new JObject { ["event"] = "failed", ["method"] = request.Method, ["failure"] = SafeDiagnosticText(request.Failure), ["at_ms"] = probeTimer.ElapsedMilliseconds });
+                    ProbeDiag("datavex-ping", $"failed; method={request.Method}; failure={SafeDiagnosticText(request.Failure)}");
+                }
+                catch (Exception ex) { ProbeDiagException("datavex-ping", ex); }
             };
             probePage.Response += (sender, response) =>
             {
@@ -1520,7 +1527,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         {
             // Replacing the Playwright page invalidates every resource ID from the previous
             // session. Do not leave its HLS URL eligible for reuse if the new player fails.
-            curenthsl = default;
+            lock (locker) curenthsl = default;
             curentUhd = false;
             PlayerDiag("player-session", "invalidated; reason=replacement");
 
