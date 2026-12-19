@@ -759,7 +759,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             else
             {
                 Diag("video", "starting Playwright player");
-                hls = await goMovie($"{init.linkhost}/?token_movie={token_movie}&token={init.token}", id_file, uhd, traceId, movieRouteTest);
+                hls = await goMovie($"{init.linkhost}/?token_movie={token_movie}", id_file, uhd, traceId, movieRouteTest);
                 if (hls == null) { Diag("video", "failed: player did not capture HLS"); return OnError(); }
                 Diag("video", "player returned HLS");
 
@@ -1456,7 +1456,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         if (!hybridCache.TryGetValue(memKey, out (JToken all, JToken active) cache))
         {
             string json = null;
-            string uri = $"{init.linkhost}/?token_movie={token_movie}&token={init.token}";
+            string uri = $"{init.linkhost}/?token_movie={token_movie}";
             var requestStarted = Stopwatch.StartNew();
             Diag("iframe", $"request endpoint={SafeEndpoint(uri)}");
 
