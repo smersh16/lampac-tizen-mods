@@ -1574,7 +1574,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                             platform: navigator.platform,
                             uaPlatform: data ? data.platform : null,
                             uaMobile: data ? data.mobile : null,
-                            uaBrands: data ? data.brands.map(x => x.brand + "/" + x.version) : [],
+                            uaBrands: data ? data.brands.map(x => x.brand + '/' + x.version) : [],
                             language: navigator.language,
                             screenWidth: screen.width,
                             screenHeight: screen.height,
