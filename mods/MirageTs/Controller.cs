@@ -1374,7 +1374,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             probePage.RequestFailed += (_, request) =>
             {
                 if (!IsDatavexPing(request.Url)) return;
-                pingRequests.TryRemove(request, out _);
+                pingRequests.TryRemove(request, out long ignoredPingTimestamp);
                 lock (pingEvents)
                     pingEvents.Add(new JObject { ["event"] = "failed", ["method"] = request.Method, ["failure"] = SafeDiagnosticText(request.Failure), ["at_ms"] = probeTimer.ElapsedMilliseconds });
                 ProbeDiag("datavex-ping", $"failed; method={request.Method}; failure={SafeDiagnosticText(request.Failure)}");
@@ -1618,7 +1618,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 {
                     if (IsDatavexPing(request.Url))
                     {
-                        pingRequests.TryRemove(request, out _);
+                        pingRequests.TryRemove(request, out long ignoredPingTimestamp);
                         PlayerDiag("datavex-ping", $"failed; method={request.Method}; failure={SafeDiagnosticText(request.Failure)}; at={DateTimeOffset.UtcNow:O}");
                     }
                     bool relevant = (request.Method == "POST" && request.Url.Contains("/movies/")) ||
