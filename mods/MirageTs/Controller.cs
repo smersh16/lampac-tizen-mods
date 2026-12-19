@@ -150,6 +150,53 @@ public class MirageController : BaseOnlineController<ModuleConf>
         catch { return "format=unavailable"; }
     }
 
+    static bool IsAllPlayEvents(string value)
+    {
+        try
+        {
+            var uri = new Uri(value);
+            return uri.Host.EndsWith(".allarknow.online", StringComparison.OrdinalIgnoreCase) &&
+                uri.AbsolutePath.TrimEnd('/').Equals("/events", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    static string SafeAllPlayEventsSummary(string postData)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(postData)) return "body=empty";
+            string payload = HttpUtility.ParseQueryString(postData)["payload"];
+            if (string.IsNullOrWhiteSpace(payload)) return $"payload_present=false; body_chars={postData.Length}";
+            var root = JObject.Parse(payload);
+            var events = root["events"] as JArray;
+            if (events == null) return $"events_present=false; payload_chars={payload.Length}";
+            var summaries = events.Take(20).Select(item =>
+            {
+                string type = Regex.Replace(item.Value<string>("event_type") ?? "unknown", @"[^A-Za-z0-9_-]", string.Empty);
+                if (type.Length > 40) type = type.Substring(0, 40);
+                string since = item["since"]?.ToString(Formatting.None) ?? "na";
+                string currentTime = item["currentTime"]?.ToString(Formatting.None) ?? "na";
+                string paused = item["paused"]?.ToString(Formatting.None) ?? "na";
+                string pauseDuration = item["pauseDurationMs"]?.ToString(Formatting.None) ?? "na";
+                return $"{type}(since_ms={since},time={currentTime},paused={paused},pause_ms={pauseDuration})";
+            });
+            return $"events_count={events.Count}; events=[{string.Join(";", summaries)}]";
+        }
+        catch { return $"payload_parse_failed; body_chars={postData?.Length ?? 0}"; }
+    }
+
+    static void TouchPlayerSession(IPage sessionPage)
+    {
+        try
+        {
+            if (sessionPage == null || !ReferenceEquals(page, sessionPage)) return;
+            lock (locker)
+                if (ReferenceEquals(page, sessionPage)) curenthsl.lastreq = DateTime.Now;
+        }
+        catch { }
+    }
+
     static bool IsDatavexPing(string value)
     {
         try
@@ -1660,6 +1707,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 try
                 {
                     if (!ReferenceEquals(page, sessionPage)) return;
+                    TouchPlayerSession(sessionPage);
+                    if (IsAllPlayEvents(request.Url) && request.Method == "POST")
+                        PlayerDiag("allplay-events", $"request; {SafeAllPlayEventsSummary(request.PostData)}");
                     if (IsDatavexPing(request.Url))
                     {
                         pingRequests[request] = Stopwatch.GetTimestamp();
@@ -1740,12 +1790,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     socket.FrameSent += (_, frame) =>
                     {
-                        try { PlayerDiag("player-websocket-frame", $"direction=sent; {SafeAllPlayFrameSummary(frame)}"); }
+                        try { TouchPlayerSession(sessionPage); PlayerDiag("player-websocket-frame", $"direction=sent; {SafeAllPlayFrameSummary(frame)}"); }
                         catch (Exception ex) { PlayerDiagException("player-websocket-frame", ex); }
                     };
                     socket.FrameReceived += (_, frame) =>
                     {
-                        try { PlayerDiag("player-websocket-frame", $"direction=received; {SafeAllPlayFrameSummary(frame)}"); }
+                        try { TouchPlayerSession(sessionPage); PlayerDiag("player-websocket-frame", $"direction=received; {SafeAllPlayFrameSummary(frame)}"); }
                         catch (Exception ex) { PlayerDiagException("player-websocket-frame", ex); }
                     };
                     socket.SocketError += (_, error) =>
@@ -1893,6 +1943,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 try
                 {
                     if (!ReferenceEquals(page, sessionPage)) return;
+                    if (IsAllPlayEvents(response.Url) && response.Request.Method == "POST")
+                    {
+                        string eventsType = response.Headers.TryGetValue("content-type", out var eventsCt) ? eventsCt : string.Empty;
+                        PlayerDiag("allplay-events", $"response; status={response.Status}; content_type={eventsType}; at={DateTimeOffset.UtcNow:O}");
+                        return;
+                    }
                     if (IsDatavexPing(response.Url))
                     {
                         pingRequests.TryRemove(response.Request, out long pingStarted);
