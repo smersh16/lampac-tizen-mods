@@ -2074,3 +2074,15 @@ Git:
 ### Что требуется для окончательного установления причины
 
 Нужны именно факты уже добавленной диагностики для неуспешного manifest GET: origin, referer, authorization_present, authorizations_present, accepts_controls_present, UA/CH, response X-VD и server headers; одновременно — /movies root keys и входящие AllPlay WS config_update frames (edge_hash_present, playlist_hash_present, ttl_seconds). Если эти headers отсутствуют при наличии правильного Origin, это подтвердит гипотезу о неполной auth config. Если они присутствуют, надо исследовать URL-specific/edge/IP validation, не приписывая отказ заголовкам.
+
+
+## 2026-12-19 — Отмена подавления AllPlay headers для .m4s
+
+- Повторная сверка log_site.txt показала, что исходный клиент отправляет Accepts-Controls и Authorizations также на .m4s и выполняет перед GET OPTIONS preflight. В захвате OPTIONS ответил 204.
+- Предыдущий Mirage XHR hook удалял эти заголовки для *.userplay.live/*.m4s, чтобы избежать preflight. Это меняло поведение относительно исходного AllPlay клиента. Ранее выполненные A/B тесты показали, что заголовки не требовались на отдельных проверенных .m4s URL, но не доказывали необязательность для всех сегментов/сессий.
+- Подавление заголовков удалено. Теперь browser GET сохраняет исходные Accepts-Controls/Authorizations, а OPTIONS preflight разрешён и диагностируется как штатный этап. Fallback allowlist, добавленный в commit a8bcbd32, сохраняет эти заголовки, если они присутствуют в browser request.
+- Это устраняет подтверждённое расхождение с исходным клиентом и является обоснованным исправлением. Не утверждать, что это уже доказанно устраняет segment 29 403 до runtime.
+- Code commit: 0317da606d2f66aa08e9d54977ee3a7ac70516e6.
+- README commit: 4fff3dd49d8e184ae866ffcf1588fae72efc60b3.
+- GitHub Actions #285 для code commit на момент записи выполняется.
+- Ранее CI #281 (a8bcbd32), #282 (b214a88b), #283 (608ad006) и #284 (8682b99e) завершились success.
