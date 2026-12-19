@@ -1706,7 +1706,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             ),
             spanAction: html =>
             {
-                json = Rx.Match(html, "fileList = JSON.parse\\('([^\\n\\r]+)'\\);");
+                json = Rx.Match(html, "fileList = JSON.parse\\('([^\\n\\r]+)'\\);").ToString();
             });
 
             Diag("iframe", $"aport response; elapsed_ms={iframeRequestStarted.ElapsedMilliseconds}; fileList_found={!string.IsNullOrEmpty(json)}");
