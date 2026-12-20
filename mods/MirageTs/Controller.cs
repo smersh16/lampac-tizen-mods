@@ -426,7 +426,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     {
         string lastState = "none";
         bool tabClicked = false, wasLoaded = false;
-        int tabAttempt = -1, masterSeenAttempt = -1, lastPlayClickAttempt = -1, playClicks = 0;
+        int tabAttempt = -1, masterSeenAttempt = -1, lastPlayClickAttempt = -1, playClicks = 0, tabRetries = 0;
         try
         {
             for (int attempt = 0; attempt < 40; attempt++)
@@ -500,7 +500,16 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     {
                         playClicks++;
                         lastPlayClickAttempt = attempt;
-                        await ClickAportPlayerAsync(lazyPage, playClicks, traceId).ConfigureAwait(false);
+                        bool notVisible = await ClickAportPlayerAsync(lazyPage, playClicks, traceId).ConfigureAwait(false);
+                        if (notVisible && tabRetries < 3)
+                        {
+                            // iframe загружен, но вкладка не показана: повторяем клик по вкладке и пробуем клик по плееру заново.
+                            tabRetries++;
+                            playClicks--;
+                            masterSeenAttempt = attempt;
+                            Diag("player-iframe", $"tab_retry; n={tabRetries}", traceId);
+                            await ClickAportTabAsync(lazyPage, traceId).ConfigureAwait(false);
+                        }
                     }
                 }
             }
@@ -538,7 +547,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
         }
     }
 
-    async Task ClickAportPlayerAsync(IPage clickPage, int clickNumber, string traceId)
+    // true, если iframe плеера не виден (вкладка не переключилась) - тогда вызывающий повторяет клик по вкладке.
+    async Task<bool> ClickAportPlayerAsync(IPage clickPage, int clickNumber, string traceId)
     {
         try
         {
@@ -555,7 +565,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (videoState == "playing")
             {
                 Diag("player-iframe", $"play_click_skipped; n={clickNumber}; reason=already_playing", traceId);
-                return;
+                return false;
             }
 
             var frameEl = clickPage.Locator("iframe[src*='allarknow.online']").First;
@@ -565,19 +575,30 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (box == null || box.Width < 50 || box.Height < 50)
             {
                 Diag("player-iframe", $"play_click_skipped; n={clickNumber}; reason=iframe_not_visible; box={(box == null ? "null" : $"{box.Width:0}x{box.Height:0}")}", traceId);
-                return;
+                return true;
             }
 
             float clickX = box.X + box.Width / 2;
             float clickY = box.Y + box.Height / 2;
             await clickPage.Mouse.ClickAsync(clickX, clickY).ConfigureAwait(false);
             Diag("player-iframe", $"play_click_sent; n={clickNumber}; video_state={videoState}; box={box.Width:0}x{box.Height:0}; at={clickX:0},{clickY:0}", traceId);
+            return false;
         }
         catch (Exception ex)
         {
             DiagException("player-iframe-click", ex, traceId);
+            return false;
         }
     }
+
+    // Плеер Aport на странице Kinogo лежит в iframe без id="player" (панель вкладки), поэтому ищем его по хосту.
+    // Aport слушает window.postMessage с JSON {"api": "..."}; раньше сообщение уходило в несуществующий #player.
+    static Task PostToAportPlayerAsync(IPage targetPage, string jsonMessage)
+        => targetPage.EvaluateAsync(@"(msg) => {
+            const f = document.getElementById('player') || document.querySelector('iframe[src*=""allarknow.online""]');
+            if (!f || !f.contentWindow) throw new Error('aport iframe not found');
+            f.contentWindow.postMessage(msg, '*');
+        }", jsonMessage);
 
     static string NormalizeTitleForMatch(string value)
         => new string((value ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
@@ -1475,11 +1496,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     Diag("cache-seek", $"resource={resourceId}; decision=request; segment_index={indexSeg}; seek_seconds={seek}; timing_source=extinf; retry={retrySeek}; attempt={seekAttempts}");
                     try
                     {
-                        await resourcePage.EvaluateAsync(@"() =>
-                            document.getElementById('player').contentWindow.postMessage(
-                              JSON.stringify({ api: ""seek"", value: " + seek + @" }),
-                              ""*""
-                            );");
+                        await PostToAportPlayerAsync(resourcePage, "{\"api\":\"seek\",\"value\":" + seek + "}");
                         Diag("cache-seek", $"resource={resourceId}; result=sent; seek_seconds={seek}");
                     }
                     catch (Exception ex) { DiagException("cache-seek", ex); }
@@ -1550,7 +1567,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             Diag("local-trans", $"result=200; kind=playlist; resource={resourceId}; bytes={data.Length}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return Content(RewritePlaylist(Encoding.UTF8.GetString(data), resource.Url, false), "application/vnd.apple.mpegurl");
         }
-        Diag("local-trans", $"result=200; kind=media; resource={resourceId}; content_type={ResourceContentType(resource)}; bytes={data.Length}; range_requested={Request.Headers.ContainsKey("Range")}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
+        Diag("local-trans", $"result=200; kind=media; resource={resourceId}; content_type={ResourceContentType(resource)}; bytes={data.Length}; range_requested={Request.Headers.ContainsKey("Range")}; range='{Request.Headers["Range"]}'; elapsed_ms={requestTimer.ElapsedMilliseconds}");
         return File(data, ResourceContentType(resource), enableRangeProcessing: true);
     }
     
@@ -2620,11 +2637,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                                 PlayerDiag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; source=fallback");
                                 try
                                 {
-                                    await sessionPage.EvaluateAsync(@"() =>
-                                        document.getElementById('player').contentWindow.postMessage(
-                                          JSON.stringify({ api: ""pause"" }),
-                                          ""*""
-                                        );").ConfigureAwait(false);
+                                    await PostToAportPlayerAsync(sessionPage, "{\"api\":\"pause\"}").ConfigureAwait(false);
                                     PlayerDiag("player-pause", $"result=sent; resource={resource.Id}");
                                 }
                                 catch (Exception pauseEx) { PlayerDiagException("player-pause", pauseEx); }
@@ -2678,11 +2691,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         PlayerDiag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; bytes={body.Length}");
                         try
                         {
-                            await sessionPage.EvaluateAsync(@"() =>
-                                document.getElementById('player').contentWindow.postMessage(
-                                  JSON.stringify({ api: ""pause"" }),
-                                  ""*""
-                                );").ConfigureAwait(false);
+                            await PostToAportPlayerAsync(sessionPage, "{\"api\":\"pause\"}").ConfigureAwait(false);
                             PlayerDiag("player-pause", $"result=sent; resource={resource.Id}");
                         }
                         catch (Exception ex) { PlayerDiagException("player-pause", ex); }
