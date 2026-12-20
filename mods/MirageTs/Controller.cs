@@ -419,40 +419,109 @@ public class MirageController : BaseOnlineController<ModuleConf>
     // Страница Kinogo содержит два плеера: Datavex (DASH, по умолчанию) и Aport (HLS, в другой вкладке).
     // Aport вставлен как <iframe data-src=...> и сам не загружается. Находим именно его (host allarknow.online)
     // и выставляем src = data-src, чтобы страница открыла Aport; Datavex-iframe при этом не трогаем.
-    async Task TriggerLazyPlayerIframeAsync(IPage lazyPage, string traceId)
+    // Опрос идёт всё окно ожидания: если страница перезагрузилась и iframe снова «ленивый» - выставляем src заново.
+    // Aport в cross-origin iframe без пользовательского жеста грузит только мастер-плейлист (в HAR браузера после
+    // мастера и субтитров пауза до клика), поэтому через 3 с после загрузки iframe переключаем вкладку плеера и делаем один клик по его центру.
+    async Task TriggerLazyPlayerIframeAsync(IPage lazyPage, string traceId, Func<bool> captured)
     {
+        string lastState = "none";
+        int readyAttempt = -1;
+        bool clicked = false;
         try
         {
-            string lastState = "none";
-            for (int attempt = 0; attempt < 24; attempt++)
+            for (int attempt = 0; attempt < 40; attempt++)
             {
                 await Task.Delay(500).ConfigureAwait(false);
-                if (lazyPage.IsClosed) return;
+                if (lazyPage.IsClosed || captured()) return;
 
-                string state = await lazyPage.EvaluateAsync<string>(@"() => {
-                    const frames = Array.from(document.querySelectorAll('iframe'));
-                    const aport = frames.find(f => /allarknow\.online/i.test(f.getAttribute('src') || f.getAttribute('data-src') || ''));
-                    if (!aport) return 'no_aport:' + frames.length;
-                    if (aport.getAttribute('src')) return 'loaded';
-                    const ds = aport.getAttribute('data-src');
-                    if (!ds) return 'no_data_src';
-                    aport.setAttribute('src', ds);
-                    return 'src_forced';
-                }").ConfigureAwait(false);
-
-                lastState = state;
-                if (state == "loaded" || state == "src_forced")
+                string state;
+                try
                 {
+                    state = await lazyPage.EvaluateAsync<string>(@"() => {
+                        const frames = Array.from(document.querySelectorAll('iframe'));
+                        const aport = frames.find(f => /allarknow\.online/i.test(f.getAttribute('src') || f.getAttribute('data-src') || ''));
+                        if (!aport) return 'no_aport:' + frames.length;
+                        if (aport.getAttribute('src')) return 'loaded';
+                        const ds = aport.getAttribute('data-src');
+                        if (!ds) return 'no_data_src';
+                        aport.setAttribute('src', ds);
+                        return 'src_forced';
+                    }").ConfigureAwait(false);
+                }
+                catch (Exception evalEx) when (!lazyPage.IsClosed)
+                {
+                    // Контекст страницы мог быть уничтожен перезагрузкой - повторим на следующей итерации.
+                    state = "eval_error";
+                    if (lastState != state)
+                        DiagException("player-iframe", evalEx, traceId);
+                }
+
+                if (state == "src_forced") { readyAttempt = attempt; clicked = false; }
+                else if (state == "loaded" && readyAttempt < 0) readyAttempt = attempt;
+                else if (state.StartsWith("no_aport")) readyAttempt = -1;
+
+                if (state != lastState)
                     Diag("player-iframe", $"attempt={attempt}; state={state}", traceId);
-                    return;
+                lastState = state;
+
+                if (!clicked && readyAttempt >= 0 && attempt - readyAttempt >= 6 && !captured())
+                {
+                    clicked = true;
+                    await ClickAportIframeAsync(lazyPage, traceId).ConfigureAwait(false);
                 }
             }
 
-            Diag("player-iframe", $"aport iframe not found on page; last_state={lastState}", traceId);
+            Diag("player-iframe", $"poll finished; last_state={lastState}; clicked={clicked}", traceId);
         }
         catch (Exception ex)
         {
             DiagException("player-iframe", ex, traceId);
+        }
+    }
+
+    async Task ClickAportIframeAsync(IPage clickPage, string traceId)
+    {
+        try
+        {
+            // Панель с Aport на Kinogo скрыта (.tabs-block__content.d-none): сначала переключаем вкладку
+            // «Плеер № N» настоящим кликом (это же делает пользователь), затем кликаем по самому плееру.
+            int paneIndex = await clickPage.EvaluateAsync<int>(@"() => {
+                const panes = Array.from(document.querySelectorAll('.tabs-block__content'));
+                return panes.findIndex(p => p.querySelector('iframe[src*=""allarknow.online""], iframe[data-src*=""allarknow.online""]'));
+            }").ConfigureAwait(false);
+
+            if (paneIndex >= 0)
+            {
+                try
+                {
+                    await clickPage.Locator(".tabs-block__select span").Nth(paneIndex)
+                        .ClickAsync(new LocatorClickOptions { Timeout = 2000 }).ConfigureAwait(false);
+                    Diag("player-iframe", $"tab_click; pane_index={paneIndex}", traceId);
+                    await Task.Delay(500).ConfigureAwait(false);
+                }
+                catch (Exception tabEx) { DiagException("player-iframe-tab", tabEx, traceId); }
+            }
+            else
+                Diag("player-iframe", "tab_click_skipped; reason=pane_not_found", traceId);
+
+            var frameEl = clickPage.Locator("iframe[src*='allarknow.online']").First;
+            try { await frameEl.EvaluateAsync("e => e.scrollIntoView({ block: 'center' })").ConfigureAwait(false); } catch { }
+
+            var box = await frameEl.BoundingBoxAsync(new LocatorBoundingBoxOptions { Timeout = 2000 }).ConfigureAwait(false);
+            if (box == null || box.Width < 50 || box.Height < 50)
+            {
+                Diag("player-iframe", $"click_skipped; reason=iframe_not_visible; box={(box == null ? "null" : $"{box.Width:0}x{box.Height:0}")}", traceId);
+                return;
+            }
+
+            float clickX = box.X + box.Width / 2;
+            float clickY = box.Y + box.Height / 2;
+            await clickPage.Mouse.ClickAsync(clickX, clickY).ConfigureAwait(false);
+            Diag("player-iframe", $"click_sent; box={box.Width:0}x{box.Height:0}; at={clickX:0},{clickY:0}", traceId);
+        }
+        catch (Exception ex)
+        {
+            DiagException("player-iframe-click", ex, traceId);
         }
     }
 
@@ -1823,7 +1892,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 var root = JsonConvert.DeserializeObject<JObject>(json);
                 if (root == null || !root.ContainsKey("all"))
+                {
+                    // Раньше этот выход был «тихим»: в логе после "aport response" ничего не оставалось.
+                    Diag("iframe", $"parsed; all_missing; root_null={root == null}; json_chars={json.Length}; root_keys={(root == null ? "-" : string.Join(",", root.Properties().Select(p => p.Name)))}");
                     return default;
+                }
 
                 cache = (root["all"], root["active"]);
                 hybridCache.Set(memKey, cache, cacheTime(40));
@@ -2569,9 +2642,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
             PlayerDiag("player-navigation", $"goto_requested; endpoint={SafeEndpoint(sourcePageUrl)}");
             PlaywrightBase.GotoAsync(sessionPage, sourcePageUrl);
-            _ = TriggerLazyPlayerIframeAsync(sessionPage, traceId);
+            _ = TriggerLazyPlayerIframeAsync(sessionPage, traceId, () => tcsPageResponse.Task.IsCompleted);
 
-            try { await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
+            try { await tcsPageResponse.Task.WaitAsync(TimeSpan.FromSeconds(22)); }
             catch (TimeoutException)
             {
                 PlayerDiag("player", $"timeout; elapsed_ms={movieStarted.ElapsedMilliseconds}; master_present={!string.IsNullOrEmpty(masterResourceId)}; requests={requestEvents}; request_failures={requestFailures}; media_responses={mediaResponses}; captured_resources={capturedResources}; movie_post_responses={moviePostResponses}; page_url={SafeEndpoint(sessionPage?.Url)}");
