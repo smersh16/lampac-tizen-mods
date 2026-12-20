@@ -464,7 +464,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (wasLoaded)
                     {
                         // Страница Kinogo перезагрузилась: iframe снова «ленивый», начинаем сначала.
-                        wasLoaded = false; tabClicked = false; playClicks = 0; masterSeenAttempt = -1;
+                        wasLoaded = false; tabClicked = false; playClicks = 0; masterSeenAttempt = -1; tabRetries = 0;
                     }
 
                     if (!tabClicked)
@@ -595,7 +595,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     // Aport слушает window.postMessage с JSON {"api": "..."}; раньше сообщение уходило в несуществующий #player.
     static Task PostToAportPlayerAsync(IPage targetPage, string jsonMessage)
         => targetPage.EvaluateAsync(@"(msg) => {
-            const f = document.getElementById('player') || document.querySelector('iframe[src*=""allarknow.online""]');
+            const f = document.querySelector('iframe[src*=""allarknow.online""]');
             if (!f || !f.contentWindow) throw new Error('aport iframe not found');
             f.contentWindow.postMessage(msg, '*');
         }", jsonMessage);
