@@ -600,6 +600,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
             f.contentWindow.postMessage(msg, '*');
         }", jsonMessage);
 
+    static string AddM3u8Suffix(string url)
+    {
+        if (string.IsNullOrEmpty(url) || url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase))
+            return url;
+        int q = url.IndexOf('?');
+        return q < 0 ? url + ".m3u8" : url.Substring(0, q) + ".m3u8" + url.Substring(q);
+    }
+
     static string NormalizeTitleForMatch(string value)
         => new string((value ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
 
@@ -1205,9 +1213,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
         if (play)
             return Redirect(hls);
 
+        // Lampa выбирает hls.js только если в ссылке есть ".m3u8"; без суффикса встроенный плеер идёт через нативный <video src>,
+        // который ломается на перемотке (консоль Lampa: "no supported source was found"). Суффикс маршрутом обрабатывается как тот же ресурс.
+        string playUrl = AddM3u8Suffix(hls);
+
         return ContentTo(VideoTpl.ToJson(
             "play",
-            hls,
+            playUrl,
             "auto",
             vast: init.vast,
             httpContext: HttpContext
@@ -1539,6 +1551,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     [HttpGet]
     [AllowAnonymous]
     [Route("lite/mirage/trans/{resourceId}")]
+    [Route("lite/mirage/trans/{resourceId}.m3u8")]
     async public Task<ActionResult> Trans(string resourceId)
     {
         var requestTimer = Stopwatch.StartNew();
@@ -1803,6 +1816,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     [HttpGet]
     [AllowAnonymous]
     [Route("lite/mirage/ts/{resourceId}")]
+    [Route("lite/mirage/ts/{resourceId}.m3u8")]
     async public Task<ActionResult> TsTrans(string resourceId)
     {
         var requestTimer = Stopwatch.StartNew();
