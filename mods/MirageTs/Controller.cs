@@ -706,7 +706,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     // качество (2160 или нет), с которым открыт текущий плеер; hls текущего плеера в режиме fMP4; имя init-сегмента
-    static bool curentUhd;
+    static int curentQuality;
     static bool tsFmp4;
     static string tsInit;
 
@@ -735,7 +735,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 page = null;
                 playerBrowser = null;
                 lock (locker) curenthsl = default;
-                curentUhd = false;
+                curentQuality = 0;
                 lock (seekLocker) lastSeekAt = DateTime.MinValue;
                 MirageResourceCache.Clear();
                 resourceFallbackHeaders.Clear();
@@ -1152,7 +1152,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     [HttpGet, Staticache(manually: true)]
     [Route("lite/mirage/video")]
     [Route("lite/mirage/video.m3u8")]
-    async public Task<ActionResult> Video(long id_file, string token_movie, bool play, string ts = null, string movie_route_test = null)
+    async public Task<ActionResult> Video(long id_file, string token_movie, bool play, int q = 0, string ts = null, string movie_route_test = null)
     {
         string traceId = CaptureTraceId();
         string movieRouteTest = (movie_route_test ?? string.Empty).Trim().ToUpperInvariant();
@@ -1160,7 +1160,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             return BadRequest("movie_route_test must be A, B or C");
         if (movieRouteTest.Length > 0 && init?.debug != true)
             return BadRequest("movie_route_test requires Mirage debug=true");
-        Diag("video-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; id_file={id_file}; token_movie_present={!string.IsNullOrEmpty(token_movie)}; {SafeSecretValueSummary("token_movie", token_movie)}; play={play}; ts_override={ts ?? "default"}; movie_route_test={(movieRouteTest.Length > 0 ? movieRouteTest : "disabled")}");
+        Diag("video-request", $"start; method={Request.Method}; path={Request.Path}; query_keys={string.Join(",", Request.Query.Keys.OrderBy(k => k))}; id_file={id_file}; token_movie_present={!string.IsNullOrEmpty(token_movie)}; {SafeSecretValueSummary("token_movie", token_movie)}; play={play}; q={q}; ts_override={ts ?? "default"}; movie_route_test={(movieRouteTest.Length > 0 ? movieRouteTest : "disabled")}");
         bool blocked = await IsRequestBlocked(rch: false);
         Diag("video-request", $"blocked={blocked}");
         if (blocked) return badInitMsg;
@@ -1172,6 +1172,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
         // для ТВ с ремаксом просим у плеера не выше 1080p (2160p — AV1, ТВ его не декодирует)
         bool uhd = init.m4s && !(useTs && init.remux_maxq > 0 && init.remux_maxq < 2160);
 
+        // Качества, которые Aport кладёт в hlsSource: 2160/1440 (AV1) предлагаем только там, где разрешён uhd.
+        int[] qualities = uhd ? new[] { 2160, 1440, 1080, 720, 480, 360 } : new[] { 1080, 720, 480, 360 };
+        // без параметра q поведение прежнее: 2160 при uhd, иначе 1080
+        int quality = q > 0 && qualities.Contains(q) ? q : (uhd ? 2160 : 1080);
+
         if (init.debug)
         {
             string clientUa = Request.Headers["User-Agent"].ToString();
@@ -1182,7 +1187,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         await playerLifecycleLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (movieRouteTest.Length == 0 && curenthsl.id_file == id_file && curenthsl.token_movie == token_movie && curentUhd == uhd && page != null)
+            if (movieRouteTest.Length == 0 && curenthsl.id_file == id_file && curenthsl.token_movie == token_movie && curentQuality == quality && page != null)
             {
                 hls = curenthsl.hls;
                 Diag("video", "reusing cached player session");
@@ -1196,13 +1201,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     Diag("video", "failed: Kinogo source page URL is missing from metadata cache");
                     return OnError();
                 }
-                hls = await goMovie(sourcePageUrl, id_file, uhd, traceId, movieRouteTest);
+                hls = await goMovie(sourcePageUrl, id_file, quality, traceId, movieRouteTest);
                 if (hls == null) { Diag("video", "failed: player did not capture HLS"); return OnError(); }
                 Diag("video", "player returned HLS");
 
                 lock (locker)
                     curenthsl = (hls, id_file, token_movie, 0, DateTime.Now);
-                curentUhd = uhd;
+                curentQuality = quality;
             }
         }
         finally { playerLifecycleLock.Release(); }
@@ -1217,10 +1222,22 @@ public class MirageController : BaseOnlineController<ModuleConf>
         // который ломается на перемотке (консоль Lampa: "no supported source was found"). Суффикс маршрутом обрабатывается как тот же ресурс.
         string playUrl = AddM3u8Suffix(hls);
 
+        // Меню качества Lampa: текущее качество играет сразу (сессия уже запущена), остальные - ссылки с q=..., которые запускают плеер заново.
+        // Lampa сама выбирает пункт по настройке "Качество по умолчанию" (Настройки -> Плеер).
+        var streamquality = new StreamQualityTpl(qualities.Length);
+        foreach (int qv in qualities)
+        {
+            string qlink = qv == quality
+                ? playUrl
+                : accsArgs($"{host}/lite/mirage/video.m3u8?id_file={id_file}&token_movie={token_movie}&q={qv}&play=true");
+            streamquality.Append(qlink, $"{qv}p");
+        }
+
         return ContentTo(VideoTpl.ToJson(
             "play",
             playUrl,
             "auto",
+            streamquality: streamquality,
             vast: init.vast,
             httpContext: HttpContext
         ));
@@ -2188,7 +2205,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     #region goMovie
-    async Task<string> goMovie(string sourcePageUrl, long id_file, bool uhd, string traceId, string movieRouteTest)
+    async Task<string> goMovie(string sourcePageUrl, long id_file, int quality, string traceId, string movieRouteTest)
     {
         void PlayerDiag(string stage, string message) => Diag(stage, message, traceId);
         void PlayerDiagException(string stage, Exception ex) => DiagException(stage, ex, traceId);
@@ -2196,13 +2213,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
         var movieStarted = Stopwatch.StartNew();
         PlaywrightBrowser browser = null;
         IPage sessionPage = null;
-        PlayerDiag("player", $"start; id_file={id_file}; uhd={uhd}; movie_route_test={(movieRouteTest.Length > 0 ? movieRouteTest : "disabled")}; source_page={SafeEndpoint(sourcePageUrl)}");
+        PlayerDiag("player", $"start; id_file={id_file}; quality={quality}; movie_route_test={(movieRouteTest.Length > 0 ? movieRouteTest : "disabled")}; source_page={SafeEndpoint(sourcePageUrl)}");
         try
         {
             // Replacing the Playwright page invalidates every resource ID from the previous
             // session. Do not leave its HLS URL eligible for reuse if the new player fails.
             lock (locker) curenthsl = default;
-            curentUhd = false;
+            curentQuality = 0;
             PlayerDiag("player-session", "invalidated; reason=replacement");
 
             var previousPage = page;
@@ -2411,7 +2428,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         var injected = @"
                                 <script>
                                 (function() {
-                                    localStorage.setItem('allplay', '{""captionParam"":{""fontSize"":""100%"",""colorText"":""Белый"",""colorBackground"":""Черный"",""opacityText"":""100%"",""opacityBackground"":""75%"",""styleText"":""Без контура"",""weightText"":""Обычный текст""},""quality"":" + (uhd ? "2160" : "1080") + @",""volume"":0.5,""muted"":true,""label"":""(Russian) Forced"",""captions"":false}');
+                                    localStorage.setItem('allplay', '{""captionParam"":{""fontSize"":""100%"",""colorText"":""Белый"",""colorBackground"":""Черный"",""opacityText"":""100%"",""opacityBackground"":""75%"",""styleText"":""Без контура"",""weightText"":""Обычный текст""},""quality"":" + quality + @",""volume"":0.5,""muted"":true,""label"":""(Russian) Forced"",""captions"":false}');
                                 })();
                                 </script>";
 
@@ -2736,7 +2753,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 try { browser?.Dispose(); } catch (Exception disposeEx) { PlayerDiagException("player-dispose", disposeEx); }
                 browser = null;
                 lock (locker) curenthsl = default;
-                curentUhd = false;
+                curentQuality = 0;
                 MirageResourceCache.Clear();
                 resourceFallbackHeaders.Clear();
                 resourceFallbackSessionHeaders.Clear();
@@ -2756,7 +2773,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 try { if (incompletePage != null) await incompletePage.CloseAsync().ConfigureAwait(false); } catch { }
                 try { browser?.Dispose(); } catch { }
                 browser = null;
-                curentUhd = false;
+                curentQuality = 0;
                 MirageResourceCache.Clear();
                 resourceFallbackHeaders.Clear();
                 resourceFallbackSessionHeaders.Clear();
@@ -2780,7 +2797,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             try { browser?.Dispose(); } catch (Exception disposeEx) { PlayerDiagException("player-dispose", disposeEx); }
             browser = null;
             lock (locker) curenthsl = default;
-            curentUhd = false;
+            curentQuality = 0;
             MirageResourceCache.Clear();
             resourceFallbackHeaders.Clear();
             resourceFallbackSessionHeaders.Clear();
