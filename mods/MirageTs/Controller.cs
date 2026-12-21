@@ -38,6 +38,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackHeaders = new();
     static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackSessionHeaders = new(StringComparer.OrdinalIgnoreCase);
     static readonly ConcurrentDictionary<string, Lazy<Task<bool>>> resourceFallbackTasks = new();
+
+    // CDN блокирует сессию (403, x-vd=session_blocked), если запасные загрузки идут чаще ~1 раза в секунду
+    // (в логе только два интервала 0,85 с подряд предшествовали блокировке). Держим интервал между прямыми загрузками.
+    static readonly object fallbackRateLock = new();
+    static DateTime fallbackNextAllowed = DateTime.MinValue;
+    const int FallbackMinIntervalMs = 1300;
     static readonly ConcurrentDictionary<string, int> resourceSeekPositions = new();
     static readonly byte[] diagnosticFingerprintKey = CreateDiagnosticFingerprintKey();
 
@@ -1400,6 +1406,27 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 return false;
             }
 
+            TimeSpan rateWait;
+            lock (fallbackRateLock)
+            {
+                var now = DateTime.UtcNow;
+                var slot = fallbackNextAllowed > now ? fallbackNextAllowed : now;
+                rateWait = slot - now;
+                fallbackNextAllowed = slot.AddMilliseconds(FallbackMinIntervalMs);
+            }
+            if (rateWait > TimeSpan.Zero)
+            {
+                Diag("cache-fallback", $"throttle; resource={resource.Id}; wait_ms={(int)rateWait.TotalMilliseconds}", traceId);
+                await Task.Delay(rateWait).ConfigureAwait(false);
+                if (System.IO.File.Exists(resource.CachePath))
+                    return true;
+                if (!ReferenceEquals(page, sourcePage))
+                {
+                    Diag("cache-fallback", $"failed; resource={resource.Id}; reason=stale_player_session; trigger={reason}", traceId);
+                    return false;
+                }
+            }
+
             TryGetFallbackHeaders(resource, out var headers, out string headerSource);
             Diag("cache-fallback", $"start; resource={resource.Id}; trigger={reason}; header_source={headerSource}; forwarded_headers={string.Join(",", headers.Keys)}", traceId);
             var response = await currentPage.Context.APIRequest.GetAsync(
@@ -1414,7 +1441,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 if (response.Status != 200)
                 {
-                    Diag("cache-fallback", $"failed; resource={resource.Id}; result=http_status; status={response.Status}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                    string xvd = response.Headers.TryGetValue("x-vd", out var xv) ? xv : "none";
+                    Diag("cache-fallback", $"failed; resource={resource.Id}; result=http_status; status={response.Status}; x_vd={xvd}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                    if (response.Status == 403 && string.Equals(xvd, "session_blocked", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Сессия заблокирована на стороне CDN: следующий /video не должен переиспользовать её, а создаёт новую.
+                        curentQuality = 0;
+                        Diag("player-session", "invalidated; reason=session_blocked", traceId);
+                    }
                     return false;
                 }
 
