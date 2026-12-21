@@ -723,6 +723,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
     // качество (2160 или нет), с которым открыт текущий плеер; hls текущего плеера в режиме fMP4; имя init-сегмента
     static int curentQuality;
+    static DateTime sessionStartedAt = DateTime.MinValue;
+    // Пауза плеера Aport после первого сегмента: при паузе токен потока истекает ~через 3 минуты (stream_token_invalid), поэтому выключено.
+    const bool PauseAportAfterFirstSegment = false;
     static bool tsFmp4;
     static string tsInit;
 
@@ -1224,6 +1227,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 lock (locker)
                     curenthsl = (hls, id_file, token_movie, 0, DateTime.Now);
                 curentQuality = quality;
+                sessionStartedAt = DateTime.Now;
             }
         }
         finally { playerLifecycleLock.Release(); }
@@ -1461,12 +1465,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 if (response.Status != 200)
                 {
                     string xvd = response.Headers.TryGetValue("x-vd", out var xv) ? xv : "none";
-                    Diag("cache-fallback", $"failed; resource={resource.Id}; result=http_status; status={response.Status}; x_vd={xvd}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
-                    if (response.Status == 403 && string.Equals(xvd, "session_blocked", StringComparison.OrdinalIgnoreCase))
+                    Diag("cache-fallback", $"failed; resource={resource.Id}; result=http_status; status={response.Status}; x_vd={xvd}; session_age_s={(sessionStartedAt == DateTime.MinValue ? -1 : (int)(DateTime.Now - sessionStartedAt).TotalSeconds)}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                    if (response.Status == 403 && (string.Equals(xvd, "session_blocked", StringComparison.OrdinalIgnoreCase) || string.Equals(xvd, "stream_token_invalid", StringComparison.OrdinalIgnoreCase)))
                     {
                         // Сессия заблокирована на стороне CDN: следующий /video не должен переиспользовать её, а создаёт новую.
                         curentQuality = 0;
-                        Diag("player-session", "invalidated; reason=session_blocked", traceId);
+                        Diag("player-session", $"invalidated; reason={xvd}", traceId);
                     }
                     return false;
                 }
@@ -2745,7 +2749,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                             {
                                 tcsPageResponse.TrySetResult(true);
                                 PlayerDiag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; source=fallback");
-                                try
+                                if (!PauseAportAfterFirstSegment) PlayerDiag("player-pause", $"skipped; resource={resource.Id}");
+                                else try
                                 {
                                     await PostToAportPlayerAsync(sessionPage, "{\"api\":\"pause\"}").ConfigureAwait(false);
                                     PlayerDiag("player-pause", $"result=sent; resource={resource.Id}");
@@ -2799,7 +2804,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     {
                         tcsPageResponse.TrySetResult(true);
                         PlayerDiag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; bytes={body.Length}");
-                        try
+                        if (!PauseAportAfterFirstSegment) PlayerDiag("player-pause", $"skipped; resource={resource.Id}");
+                        else try
                         {
                             await PostToAportPlayerAsync(sessionPage, "{\"api\":\"pause\"}").ConfigureAwait(false);
                             PlayerDiag("player-pause", $"result=sent; resource={resource.Id}");
