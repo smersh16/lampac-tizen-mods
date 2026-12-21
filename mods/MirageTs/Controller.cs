@@ -512,7 +512,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (masterSeenAttempt < 0) masterSeenAttempt = attempt;
                     bool due = playClicks == 0
                         ? attempt - masterSeenAttempt >= 2   // ~0,5 с после мастер-плейлиста (было 1 с)
-                        : attempt - lastPlayClickAttempt >= 16; // повторный клик через 4 с (было 8 с); при playing клик пропускается
+                        : attempt - lastPlayClickAttempt >= 8; // повторный клик через 2 с (было 4 с, раньше 8 с); при playing клик пропускается
                     if (due && playClicks < 2)
                     {
                         playClicks++;
