@@ -328,6 +328,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         catch { return $"payload_parse_failed; body_chars={postData?.Length ?? 0}"; }
     }
 
+    // Активность самого браузерного плеера (запросы, WebSocket) не считается использованием: простой считается только по запросам клиента.
     static void TouchPlayerSession(IPage sessionPage)
     {
         try
@@ -1209,6 +1210,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (movieRouteTest.Length == 0 && curenthsl.id_file == id_file && curenthsl.token_movie == token_movie && curentQuality == quality && page != null)
             {
                 hls = curenthsl.hls;
+                lock (locker) curenthsl.lastreq = DateTime.Now;
                 Diag("video", "reusing cached player session");
             }
             else
@@ -2369,7 +2371,6 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 try
                 {
                     if (!ReferenceEquals(page, sessionPage)) return;
-                    TouchPlayerSession(sessionPage);
                     if (IsAllPlayEvents(request.Url) && request.Method == "POST")
                         PlayerDiag("allplay-events", $"request; {SafeAllPlayEventsSummary(request.PostData)}; {SafePostSecretSummary(request.PostData)}; {SafeQuerySecretSummary(request.Url)}");
                     if (IsDatavexPing(request.Url))
@@ -2452,12 +2453,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     socket.FrameSent += (_, frame) =>
                     {
-                        try { TouchPlayerSession(sessionPage); PlayerDiag("player-websocket-frame", $"direction=sent; {SafeAllPlayFrameSummary(frame)}"); }
+                        try { PlayerDiag("player-websocket-frame", $"direction=sent; {SafeAllPlayFrameSummary(frame)}"); }
                         catch (Exception ex) { PlayerDiagException("player-websocket-frame", ex); }
                     };
                     socket.FrameReceived += (_, frame) =>
                     {
-                        try { TouchPlayerSession(sessionPage); PlayerDiag("player-websocket-frame", $"direction=received; {SafeAllPlayFrameSummary(frame)}"); }
+                        try { PlayerDiag("player-websocket-frame", $"direction=received; {SafeAllPlayFrameSummary(frame)}"); }
                         catch (Exception ex) { PlayerDiagException("player-websocket-frame", ex); }
                     };
                     socket.SocketError += (_, error) =>
