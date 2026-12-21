@@ -1362,6 +1362,46 @@ public class MirageController : BaseOnlineController<ModuleConf>
         }
     }
 
+    /// <summary>
+    /// Ждёт своей очереди на прямую загрузку (не чаще раза в FallbackMinIntervalMs). Слот занимается только в момент старта,
+    /// поэтому запрос, который клиент уже отменил (перемотка на ТВ шлёт серию запросов подряд), слот не расходует.
+    /// false - клиент отключился, загружать не нужно.
+    /// </summary>
+    async Task<bool> WaitFallbackSlotAsync(string resourceId, string traceId, CancellationToken ct)
+    {
+        // Загрузка этого ресурса уже идёт - новый запрос просто присоединится к ней.
+        if (resourceFallbackTasks.ContainsKey(resourceId))
+            return !ct.IsCancellationRequested;
+
+        bool logged = false;
+        while (true)
+        {
+            if (ct.IsCancellationRequested)
+                return false;
+
+            TimeSpan wait;
+            lock (fallbackRateLock)
+            {
+                var now = DateTime.UtcNow;
+                if (fallbackNextAllowed <= now)
+                {
+                    fallbackNextAllowed = now.AddMilliseconds(FallbackMinIntervalMs);
+                    return true;
+                }
+                wait = fallbackNextAllowed - now;
+            }
+
+            if (!logged)
+            {
+                logged = true;
+                Diag("cache-fallback", $"throttle; resource={resourceId}; wait_ms={(int)wait.TotalMilliseconds}", traceId);
+            }
+
+            try { await Task.Delay(wait, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return false; }
+        }
+    }
+
     async Task<bool> TryDownloadResource(MirageResourceCache.Resource resource, string reason, string traceId, IPage sourcePage)
     {
         if (resource == null)
@@ -1404,27 +1444,6 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 Diag("cache-fallback", $"failed; resource={resource.Id}; reason=page_unavailable; trigger={reason}", traceId);
                 return false;
-            }
-
-            TimeSpan rateWait;
-            lock (fallbackRateLock)
-            {
-                var now = DateTime.UtcNow;
-                var slot = fallbackNextAllowed > now ? fallbackNextAllowed : now;
-                rateWait = slot - now;
-                fallbackNextAllowed = slot.AddMilliseconds(FallbackMinIntervalMs);
-            }
-            if (rateWait > TimeSpan.Zero)
-            {
-                Diag("cache-fallback", $"throttle; resource={resource.Id}; wait_ms={(int)rateWait.TotalMilliseconds}", traceId);
-                await Task.Delay(rateWait).ConfigureAwait(false);
-                if (System.IO.File.Exists(resource.CachePath))
-                    return true;
-                if (!ReferenceEquals(page, sourcePage))
-                {
-                    Diag("cache-fallback", $"failed; resource={resource.Id}; reason=stale_player_session; trigger={reason}", traceId);
-                    return false;
-                }
             }
 
             TryGetFallbackHeaders(resource, out var headers, out string headerSource);
@@ -1505,7 +1524,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     /// <summary>Ждёт появления ресурса, захваченного Playwright, при необходимости перематывая плеер.</summary>
-    async Task<string> WaitCacheFile(string resourceId)
+    async Task<string> WaitCacheFile(string resourceId, CancellationToken ct = default)
     {
         lock (locker) curenthsl.lastreq = DateTime.Now;
         var sw = Stopwatch.StartNew();
@@ -1532,6 +1551,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
         bool fallbackRetriedWithHeaders = false;
         while (!System.IO.File.Exists(path) && sw.Elapsed < timeout)
         {
+            if (ct.IsCancellationRequested)
+            {
+                Diag("cache-wait", $"resource={resourceId}; result=client_aborted; elapsed_ms={sw.ElapsedMilliseconds}");
+                return null;
+            }
             if (!ReferenceEquals(page, resourcePage))
             {
                 Diag("cache-wait", $"resource={resourceId}; result=stale_player_session; elapsed_ms={sw.ElapsedMilliseconds}");
@@ -1545,6 +1569,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     await Task.Delay(TimeSpan.FromMilliseconds(300) - sw.Elapsed).ConfigureAwait(false);
 
                 fallbackStartedWithoutHeaders = !HasFallbackContext(resource);
+                if (!await WaitFallbackSlotAsync(resourceId, CaptureTraceId(), ct).ConfigureAwait(false))
+                {
+                    Diag("cache-wait", $"resource={resourceId}; result=client_aborted; elapsed_ms={sw.ElapsedMilliseconds}");
+                    return null;
+                }
                 if (await TryDownloadResource(resource, "cache_miss", CaptureTraceId(), resourcePage).ConfigureAwait(false))
                     break;
             }
@@ -1556,6 +1585,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 fallbackRetriedWithHeaders = true;
                 Diag("cache-fallback", $"retry; resource={resourceId}; trigger=headers_became_available");
+                if (!await WaitFallbackSlotAsync(resourceId, CaptureTraceId(), ct).ConfigureAwait(false))
+                {
+                    Diag("cache-wait", $"resource={resourceId}; result=client_aborted; elapsed_ms={sw.ElapsedMilliseconds}");
+                    return null;
+                }
                 if (await TryDownloadResource(resource, "headers_became_available", CaptureTraceId(), resourcePage).ConfigureAwait(false))
                     break;
             }
@@ -1625,7 +1659,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             Diag("local-trans", $"result=404; reason=unknown_resource_id; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return NotFound();
         }
-        string path = await WaitCacheFile(resourceId);
+        string path = await WaitCacheFile(resourceId, HttpContext.RequestAborted);
         if (path == null)
         {
             Diag("local-trans", $"result=404; reason=cache_file_unavailable; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
@@ -1891,7 +1925,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             return NotFound();
         }
 
-        string path = await WaitCacheFile(resourceId);
+        string path = await WaitCacheFile(resourceId, HttpContext.RequestAborted);
         if (path == null)
         {
             Diag("local-ts", $"result=404; reason=cache_file_unavailable; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
@@ -1919,7 +1953,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 Diag("local-ts", $"result=404; reason=init_resource_missing; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
                 return NotFound();
             }
-            string initPath = await WaitCacheFile(initResource.Id);
+            string initPath = await WaitCacheFile(initResource.Id, HttpContext.RequestAborted);
             if (initPath == null)
             {
                 Diag("local-ts", $"result=404; reason=init_segment_unavailable; resource={resourceId}; init_resource={initResource.Id}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
