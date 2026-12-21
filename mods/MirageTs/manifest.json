@@ -5,6 +5,7 @@
     "Controller.cs",
     "ModInit.cs",
     "ModuleConf.cs",
-    "Remux.cs"
+    "Remux.cs",
+    "ResourceCache.cs"
   ]
 }
