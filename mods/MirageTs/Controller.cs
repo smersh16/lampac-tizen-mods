@@ -426,12 +426,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
     {
         string lastState = "none";
         bool tabClicked = false, wasLoaded = false;
-        int tabAttempt = -1, masterSeenAttempt = -1, lastPlayClickAttempt = -1, playClicks = 0, tabRetries = 0;
+        int tabAttempt = -1, masterSeenAttempt = -1, lastPlayClickAttempt = -1, playClicks = 0, tabRetries = 0, tabReclicks = 0;
         try
         {
-            for (int attempt = 0; attempt < 40; attempt++)
+            // шаг опроса 250 мс (было 500): окно ожидания прежнее, 80 * 250 = 20 с
+            for (int attempt = 0; attempt < 80; attempt++)
             {
-                await Task.Delay(500).ConfigureAwait(false);
+                await Task.Delay(250).ConfigureAwait(false);
                 if (lazyPage.IsClosed || captured()) return;
 
                 string state;
@@ -464,13 +465,22 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (wasLoaded)
                     {
                         // Страница Kinogo перезагрузилась: iframe снова «ленивый», начинаем сначала.
-                        wasLoaded = false; tabClicked = false; playClicks = 0; masterSeenAttempt = -1; tabRetries = 0;
+                        wasLoaded = false; tabClicked = false; playClicks = 0; masterSeenAttempt = -1; tabRetries = 0; tabReclicks = 0;
                     }
 
                     if (!tabClicked)
                     {
                         tabClicked = true;
                         tabAttempt = attempt;
+                        await ClickAportTabAsync(lazyPage, traceId).ConfigureAwait(false);
+                    }
+                    else if (attempt - tabAttempt >= 4 && tabReclicks < 2)
+                    {
+                        // Через секунду iframe всё ещё без src: первый клик, вероятно, пришёл раньше скриптов страницы. Кликаем ещё раз
+                        // (iframe ещё не загружен, так что повторный reload плеера не страшен).
+                        tabAttempt = attempt;
+                        tabReclicks++;
+                        Diag("player-iframe", $"tab_reclick; n={tabReclicks}", traceId);
                         await ClickAportTabAsync(lazyPage, traceId).ConfigureAwait(false);
                     }
                     else if (attempt - tabAttempt >= 4)
@@ -494,8 +504,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 {
                     if (masterSeenAttempt < 0) masterSeenAttempt = attempt;
                     bool due = playClicks == 0
-                        ? attempt - masterSeenAttempt >= 2
-                        : attempt - lastPlayClickAttempt >= 16;
+                        ? attempt - masterSeenAttempt >= 2   // ~0,5 с после мастер-плейлиста (было 1 с)
+                        : attempt - lastPlayClickAttempt >= 16; // повторный клик через 4 с (было 8 с); при playing клик пропускается
                     if (due && playClicks < 2)
                     {
                         playClicks++;
@@ -1496,8 +1506,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (!fallbackAttempted)
             {
                 fallbackAttempted = true;
-                if (sw.Elapsed < TimeSpan.FromSeconds(1))
-                    await Task.Delay(TimeSpan.FromSeconds(1) - sw.Elapsed).ConfigureAwait(false);
+                // даём браузеру 300 мс самому положить сегмент в кэш, потом качаем напрямую (было 1 с)
+                if (sw.Elapsed < TimeSpan.FromMilliseconds(300))
+                    await Task.Delay(TimeSpan.FromMilliseconds(300) - sw.Elapsed).ConfigureAwait(false);
 
                 fallbackStartedWithoutHeaders = !HasFallbackContext(resource);
                 if (await TryDownloadResource(resource, "cache_miss", CaptureTraceId(), resourcePage).ConfigureAwait(false))
@@ -1532,12 +1543,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 }
                 else if (seek > 0)
                     Diag("cache-seek", $"resource={resourceId}; decision=skipped; segment_index={indexSeg}; seek_seconds={seek}; timing_source=extinf; retry_cooldown_active={curenthsl.lastseek == seek}; page_available={page != null}");
-                await Task.Delay(seek > 0 ? 4_000 : 1_000);
+                await Task.Delay(seek > 0 ? 4_000 : 250);
             }
             else
             {
                 Diag("cache-seek", $"resource={resourceId}; decision=skipped; reason=playlist_timing_unavailable; segment_index={indexSeg}");
-                await Task.Delay(1_000);
+                await Task.Delay(250);
             }
         }
         bool exists = System.IO.File.Exists(path);
