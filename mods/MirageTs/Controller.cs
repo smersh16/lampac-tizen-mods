@@ -9,6 +9,7 @@ using Shared.Models.AppConf;
 using Shared.Models.Base;
 using Shared.Models.Templates;
 using Shared.PlaywrightCore;
+using Shared.Services;
 using Shared.Services.RxEnumerate;
 using System;
 using System.Collections.Generic;
@@ -747,9 +748,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static DateTime followSeekAt = DateTime.MinValue;
     static bool followPending;
     // Простой клиента: через IdlePauseSeconds без запросов плеер Aport ставится на паузу (не качает сегменты), на первый запрос клиента возобновляется кликом.
-    // Полное закрытие сессии через IdleCloseMinutes, как и раньше.
+    // Полное закрытие сессии: по сигналу /lite/mirage/stop (выход из плеера в Lampa) или через IdleCloseMinutes без запросов.
     const int IdlePauseSeconds = 60;
-    const int IdleCloseMinutes = 5;
+    const int IdleCloseMinutes = 30;       // страховка: обычно сессию закрывает /lite/mirage/stop при выходе из плеера в Lampa
     static bool playerIdlePaused;
     // Пауза плеера Aport после первого сегмента отключена: с паузой при свежем edge_hash CDN всё равно блокирует сессию (session_blocked, ~6 мин, лог 20); без паузы блокировок нет.
     const bool PauseAportAfterFirstSegment = false;
@@ -762,6 +763,26 @@ public class MirageController : BaseOnlineController<ModuleConf>
         CoreInit.conf.WAF.limit_map.Insert(0, new WafLimitRootMap("^/lite/mirage/(trans|ts)/", new WafLimitMap { limit = 1000, second = 1 }));
 
         timer = new Timer(_ => _ = CleanupIdlePlayerAsync(), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
+    }
+
+    /// <summary>Закрывает сессию плеера и чистит кэш. Вызывать только под playerLifecycleLock.</summary>
+    static async Task CloseSessionLockedAsync()
+    {
+        var idlePage = page;
+        var idleBrowser = playerBrowser;
+        page = null;
+        playerBrowser = null;
+        lock (locker) curenthsl = default;
+        curentQuality = 0;
+        lock (seekLocker) lastSeekAt = DateTime.MinValue;
+        MirageResourceCache.Clear();
+        resourceFallbackHeaders.Clear();
+        resourceFallbackSessionHeaders.Clear();
+        resourceFallbackTasks.Clear();
+        resourceSeekPositions.Clear();
+
+        try { if (idlePage != null) await idlePage.CloseAsync().ConfigureAwait(false); } catch { }
+        try { idleBrowser?.Dispose(); } catch { }
     }
 
     static async Task CleanupIdlePlayerAsync()
@@ -795,21 +816,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 if (!idle) return;
                 playerIdlePaused = false;
 
-                var idlePage = page;
-                var idleBrowser = playerBrowser;
-                page = null;
-                playerBrowser = null;
-                lock (locker) curenthsl = default;
-                curentQuality = 0;
-                lock (seekLocker) lastSeekAt = DateTime.MinValue;
-                MirageResourceCache.Clear();
-                resourceFallbackHeaders.Clear();
-                resourceFallbackSessionHeaders.Clear();
-                resourceFallbackTasks.Clear();
-                resourceSeekPositions.Clear();
-
-                try { if (idlePage != null) await idlePage.CloseAsync().ConfigureAwait(false); } catch { }
-                try { idleBrowser?.Dispose(); } catch { }
+                await CloseSessionLockedAsync().ConfigureAwait(false);
             }
             finally { playerLifecycleLock.Release(); }
         }
@@ -1786,6 +1793,49 @@ public class MirageController : BaseOnlineController<ModuleConf>
         return null;
     }
     #endregion
+
+    /// <summary>Клиентский плагин Lampa: сообщает серверу о выходе из плеера, чтобы закрыть сессию сразу.</summary>
+    [HttpGet]
+    [AllowAnonymous]
+    [Route("mirage.js")]
+    [Route("mirage/js/{token}")]
+    public ActionResult MirageJs(string token)
+    {
+        string plugin = FileCache.ReadAllText($"{ModInit.modpath}/plugin.js", "mirage.js")
+            .Replace("{localhost}", host);
+
+        return ContentTo(plugin, "application/javascript; charset=utf-8");
+    }
+
+    /// <summary>Вызывается плагином при закрытии плеера в Lampa (не при паузе): закрывает браузерную сессию.</summary>
+    [HttpGet]
+    [HttpPost]
+    [AllowAnonymous]
+    [Route("lite/mirage/stop")]
+    async public Task<ActionResult> Stop()
+    {
+        // Если сейчас создаётся новая сессия (например, автопереход на следующую серию: destroy старого плеера и /video нового идут почти одновременно),
+        // сигнал выхода относится к старой сессии и не должен закрыть новую.
+        if (!await playerLifecycleLock.WaitAsync(0).ConfigureAwait(false))
+        {
+            Diag("stop", "skipped; reason=session_start_in_progress");
+            return ContentTo("{\"ok\":true,\"skipped\":true}");
+        }
+
+        bool closed = false;
+        try
+        {
+            if (page != null && (sessionStartedAt == DateTime.MinValue || DateTime.Now - sessionStartedAt > TimeSpan.FromSeconds(3)))
+            {
+                await CloseSessionLockedAsync().ConfigureAwait(false);
+                closed = true;
+            }
+        }
+        finally { playerLifecycleLock.Release(); }
+
+        Diag("stop", $"client_exit; session_closed={closed}");
+        return ContentTo("{\"ok\":true}");
+    }
 
     [HttpGet]
     [AllowAnonymous]

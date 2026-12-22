@@ -14,6 +14,7 @@ namespace Mirage;
 
 public class ModInit : IModuleLoaded, IModuleOnline
 {
+    public static string modpath;
     public static ModuleConf conf;
 
     static bool MiddlewareDiagnostic(bool first, EventMiddleware e)
@@ -64,6 +65,7 @@ public class ModInit : IModuleLoaded, IModuleOnline
 
     public void Loaded(InitspaceModel baseconf)
     {
+        modpath = baseconf.path;
         updateConf();
         EventListener.UpdateInitFile += updateConf;
         EventListener.Middleware -= MiddlewareDiagnostic;
