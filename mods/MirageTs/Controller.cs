@@ -746,6 +746,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static int followTargetIndex = -1000;
     static DateTime followSeekAt = DateTime.MinValue;
     static bool followPending;
+    // Простой клиента: через IdlePauseSeconds без запросов плеер Aport ставится на паузу (не качает сегменты), на первый запрос клиента возобновляется кликом.
+    // Полное закрытие сессии через IdleCloseMinutes, как и раньше.
+    const int IdlePauseSeconds = 60;
+    const int IdleCloseMinutes = 5;
+    static bool playerIdlePaused;
     // Пауза плеера Aport после первого сегмента отключена: с паузой при свежем edge_hash CDN всё равно блокирует сессию (session_blocked, ~6 мин, лог 20); без паузы блокировок нет.
     const bool PauseAportAfterFirstSegment = false;
     static bool tsFmp4;
@@ -756,7 +761,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         Directory.CreateDirectory("cache/mirage");
         CoreInit.conf.WAF.limit_map.Insert(0, new WafLimitRootMap("^/lite/mirage/(trans|ts)/", new WafLimitMap { limit = 1000, second = 1 }));
 
-        timer = new Timer(_ => _ = CleanupIdlePlayerAsync(), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(1));
+        timer = new Timer(_ => _ = CleanupIdlePlayerAsync(), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
     }
 
     static async Task CleanupIdlePlayerAsync()
@@ -766,10 +771,29 @@ public class MirageController : BaseOnlineController<ModuleConf>
             await playerLifecycleLock.WaitAsync().ConfigureAwait(false);
             try
             {
-                bool idle;
+                bool idle, idlePause = false;
+                IPage pausePage = null;
                 lock (locker)
-                    idle = page != null && DateTime.Now.AddMinutes(-5) > curenthsl.lastreq;
+                {
+                    idle = page != null && DateTime.Now.AddMinutes(-IdleCloseMinutes) > curenthsl.lastreq;
+                    if (!idle && page != null && !playerIdlePaused && DateTime.Now.AddSeconds(-IdlePauseSeconds) > curenthsl.lastreq)
+                    {
+                        playerIdlePaused = true;
+                        idlePause = true;
+                        pausePage = page;
+                    }
+                }
+                if (idlePause)
+                {
+                    try
+                    {
+                        await PostToAportPlayerAsync(pausePage, "{\"api\":\"pause\"}").ConfigureAwait(false);
+                        Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][timer][idle] pause sent; after_s={IdlePauseSeconds}");
+                    }
+                    catch (Exception ex) { Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][timer][idle] pause failed: {ex.GetType().Name}"); }
+                }
                 if (!idle) return;
+                playerIdlePaused = false;
 
                 var idlePage = page;
                 var idleBrowser = playerBrowser;
@@ -1244,7 +1268,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     return OnError();
                 }
                 lastCdnDomain = null;
-                browserSegments.Clear(); lastBrowserSegIndex = -1; followTargetIndex = -1000; followSeekAt = DateTime.MinValue; followPending = false;
+                browserSegments.Clear(); lastBrowserSegIndex = -1; followTargetIndex = -1000; followSeekAt = DateTime.MinValue; followPending = false; playerIdlePaused = false;
                 latestEdgeHash = null; // edge_hash принадлежит конкретной WS-сессии: старый для новой сессии не подходит
                 latestEdgeHashAt = DateTime.MinValue;
                 hls = await goMovie(sourcePageUrl, id_file, quality, traceId, movieRouteTest);
@@ -1576,6 +1600,17 @@ public class MirageController : BaseOnlineController<ModuleConf>
     async Task<string> WaitCacheFile(string resourceId, CancellationToken ct = default)
     {
         lock (locker) curenthsl.lastreq = DateTime.Now;
+        bool resumeFromIdle;
+        lock (locker) { resumeFromIdle = playerIdlePaused; playerIdlePaused = false; }
+        if (resumeFromIdle && page != null)
+        {
+            try
+            {
+                bool notVisible = await ClickAportPlayerAsync(page, 0, CaptureTraceId()).ConfigureAwait(false);
+                Diag("idle-resume", $"click_done; iframe_not_visible={notVisible}");
+            }
+            catch (Exception ex) { DiagException("idle-resume", ex); }
+        }
         var sw = Stopwatch.StartNew();
         IPage resourcePage = page;
         if (!MirageResourceCache.TryGet(resourceId, out var resource))
