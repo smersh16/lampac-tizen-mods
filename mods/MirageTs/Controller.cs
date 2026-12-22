@@ -269,6 +269,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     string type = Regex.Replace(json.Value<string>("type") ?? "none", @"[^A-Za-z0-9_-]", string.Empty);
                     if (type.Length > 40) type = type.Substring(0, 40);
                     string keys = string.Join(",", json.Properties().Select(p => Regex.Replace(p.Name, @"[^A-Za-z0-9_-]", string.Empty)).Where(k => k.Length > 0).Take(20));
+                    if (type == "config_update" && json["edge_hash"]?.Type == JTokenType.String)
+                    {
+                        latestEdgeHash = json.Value<string>("edge_hash");
+                        latestEdgeHashAt = DateTime.Now;
+                    }
                     var ttlToken = json["ttl"];
                     string ttl = ttlToken != null && (ttlToken.Type == JTokenType.Integer || ttlToken.Type == JTokenType.Float) ? ttlToken.ToString() : "missing";
                     return $"format=json; type={type}; keys={keys}; edge_hash_present={json["edge_hash"] != null}; playlist_hash_present={json["playlist_hash"] != null}; ttl_seconds={ttl}; chars={payload.Length}";
@@ -725,6 +730,9 @@ public class MirageController : BaseOnlineController<ModuleConf>
     // качество (2160 или нет), с которым открыт текущий плеер; hls текущего плеера в режиме fMP4; имя init-сегмента
     static int curentQuality;
     static DateTime sessionStartedAt = DateTime.MinValue;
+    // Диагностика: последний edge_hash из WS config_update (только в памяти, в лог не пишется) и время его получения.
+    static string latestEdgeHash;
+    static DateTime latestEdgeHashAt = DateTime.MinValue;
     // Пауза плеера Aport после первого сегмента: при паузе токен потока истекает ~через 3 минуты (stream_token_invalid), поэтому выключено.
     const bool PauseAportAfterFirstSegment = false;
     static bool tsFmp4;
@@ -2382,6 +2390,15 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         MirageResourceCache.TryGetByUrl(request.Url, out var registeredResource))
                     {
                         int headerCount = RememberResourceRequestHeaders(registeredResource.Id, registeredResource.Url, request.Headers);
+                        try
+                        {
+                            string edge = latestEdgeHash;
+                            string ac = request.Headers.FirstOrDefault(h => string.Equals(h.Key, "accepts-controls", StringComparison.OrdinalIgnoreCase)).Value;
+                            string cmp = string.IsNullOrEmpty(edge) || string.IsNullOrEmpty(ac) ? "na" : (string.Equals(edge, ac, StringComparison.Ordinal) ? "true" : "false");
+                            string lens = $"edge_len={edge?.Length ?? 0}; ac_len={ac?.Length ?? 0}";
+                            PlayerDiag("edge-hash-check", $"resource={registeredResource.Id}; matches={cmp}; {lens}; edge_age_s={(latestEdgeHashAt == DateTime.MinValue ? -1 : (int)(DateTime.Now - latestEdgeHashAt).TotalSeconds)}");
+                        }
+                        catch { }
                         PlayerDiag("network-request-headers",
                             $"resource={registeredResource.Id}; captured={headerCount > 0}; header_count={headerCount}; header_names={string.Join(",", request.Headers.Keys.Where(k => new[] { "accept", "accept-language", "authorization", "authorizations", "accepts-controls", "origin", "referer", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "user-agent" }.Contains(k, StringComparer.OrdinalIgnoreCase)))}");
                     }
