@@ -1230,6 +1230,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     Diag("video", "failed: Kinogo source page URL is missing from metadata cache");
                     return OnError();
                 }
+                latestEdgeHash = null; // edge_hash принадлежит конкретной WS-сессии: старый для новой сессии не подходит
+                latestEdgeHashAt = DateTime.MinValue;
                 hls = await goMovie(sourcePageUrl, id_file, quality, traceId, movieRouteTest);
                 if (hls == null) { Diag("video", "failed: player did not capture HLS"); return OnError(); }
                 Diag("video", "player returned HLS");
@@ -1461,7 +1463,25 @@ public class MirageController : BaseOnlineController<ModuleConf>
             }
 
             TryGetFallbackHeaders(resource, out var headers, out string headerSource);
-            Diag("cache-fallback", $"start; resource={resource.Id}; trigger={reason}; header_source={headerSource}; forwarded_headers={string.Join(",", headers.Keys)}", traceId);
+            // Для сегментов Aport ждёт в Accepts-Controls самый свежий edge_hash из WS config_update (в HAR и в логах совпадает 100%);
+            // захваченное значение устаревает, если браузер не запрашивает новые сегменты. Для .m3u8 (значение из pnc) ничего не меняем.
+            string edgeOverride = "skipped";
+            try
+            {
+                string edge = latestEdgeHash;
+                bool isManifest = resource.Url != null && Regex.IsMatch(resource.Url.Split('?')[0], @"\.m3u8$", RegexOptions.IgnoreCase);
+                if (isManifest) edgeOverride = "manifest";
+                else if (string.IsNullOrEmpty(edge)) edgeOverride = "no_edge_hash";
+                else if ((DateTime.Now - latestEdgeHashAt).TotalSeconds > 180) edgeOverride = "edge_hash_too_old";
+                else
+                {
+                    bool same = headers.TryGetValue("accepts-controls", out var oldAc) && string.Equals(oldAc, edge, StringComparison.Ordinal);
+                    headers["accepts-controls"] = edge;
+                    edgeOverride = same ? "same" : "replaced";
+                }
+            }
+            catch { edgeOverride = "error"; }
+            Diag("cache-fallback", $"start; resource={resource.Id}; trigger={reason}; header_source={headerSource}; edge_override={edgeOverride}; forwarded_headers={string.Join(",", headers.Keys)}", traceId);
             var response = await currentPage.Context.APIRequest.GetAsync(
                 resource.Url,
                 new APIRequestContextOptions
