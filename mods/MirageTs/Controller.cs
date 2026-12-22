@@ -275,8 +275,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         latestEdgeHashAt = DateTime.Now;
                     }
                     var ttlToken = json["ttl"];
+                    var prioToken = json["edge_priority"];
+                    string edgePriority = prioToken != null && (prioToken.Type == JTokenType.Integer || prioToken.Type == JTokenType.Float) ? prioToken.ToString() : "missing";
+                    if (type == "config_update") latestEdgePriority = edgePriority;
                     string ttl = ttlToken != null && (ttlToken.Type == JTokenType.Integer || ttlToken.Type == JTokenType.Float) ? ttlToken.ToString() : "missing";
-                    return $"format=json; type={type}; keys={keys}; edge_hash_present={json["edge_hash"] != null}; playlist_hash_present={json["playlist_hash"] != null}; ttl_seconds={ttl}; chars={payload.Length}";
+                    return $"format=json; type={type}; keys={keys}; edge_hash_present={json["edge_hash"] != null}; playlist_hash_present={json["playlist_hash"] != null}; ttl_seconds={ttl}; edge_priority={edgePriority}; chars={payload.Length}";
                 }
                 catch { return $"format=text; chars={payload.Length}"; }
             }
@@ -733,6 +736,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
     // Диагностика: последний edge_hash из WS config_update (только в памяти, в лог не пишется) и время его получения.
     static string latestEdgeHash;
     static DateTime latestEdgeHashAt = DateTime.MinValue;
+    static string latestEdgePriority = "na";
+    static string lastCdnDomain;
     // Пауза плеера Aport после первого сегмента отключена: с паузой при свежем edge_hash CDN всё равно блокирует сессию (session_blocked, ~6 мин, лог 20); без паузы блокировок нет.
     const bool PauseAportAfterFirstSegment = false;
     static bool tsFmp4;
@@ -1230,6 +1235,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     Diag("video", "failed: Kinogo source page URL is missing from metadata cache");
                     return OnError();
                 }
+                lastCdnDomain = null;
                 latestEdgeHash = null; // edge_hash принадлежит конкретной WS-сессии: старый для новой сессии не подходит
                 latestEdgeHashAt = DateTime.MinValue;
                 hls = await goMovie(sourcePageUrl, id_file, quality, traceId, movieRouteTest);
@@ -2410,6 +2416,18 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         MirageResourceCache.TryGetByUrl(request.Url, out var registeredResource))
                     {
                         int headerCount = RememberResourceRequestHeaders(registeredResource.Id, registeredResource.Url, request.Headers);
+                        try
+                        {
+                            string host = new Uri(request.Url).Host;
+                            string[] parts = host.Split('.');
+                            string domain = parts.Length >= 2 ? string.Join(".", parts.Skip(parts.Length - 2)) : host;
+                            if (!string.Equals(domain, lastCdnDomain, StringComparison.OrdinalIgnoreCase))
+                            {
+                                PlayerDiag("cdn-host", $"changed; from={lastCdnDomain ?? "none"}; to={domain}; edge_priority={latestEdgePriority}; session_age_s={(sessionStartedAt == DateTime.MinValue ? -1 : (int)(DateTime.Now - sessionStartedAt).TotalSeconds)}");
+                                lastCdnDomain = domain;
+                            }
+                        }
+                        catch { }
                         try
                         {
                             string edge = latestEdgeHash;
