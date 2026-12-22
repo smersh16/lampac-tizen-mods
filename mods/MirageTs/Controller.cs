@@ -733,8 +733,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
     // Диагностика: последний edge_hash из WS config_update (только в памяти, в лог не пишется) и время его получения.
     static string latestEdgeHash;
     static DateTime latestEdgeHashAt = DateTime.MinValue;
-    // Пауза плеера Aport после первого сегмента. Токен сегментов (Accepts-Controls) теперь берётся из WS edge_hash, а не из захваченных заголовков, поэтому пауза безопасна.
-    const bool PauseAportAfterFirstSegment = true;
+    // Пауза плеера Aport после первого сегмента отключена: с паузой при свежем edge_hash CDN всё равно блокирует сессию (session_blocked, ~6 мин, лог 20); без паузы блокировок нет.
+    const bool PauseAportAfterFirstSegment = false;
     static bool tsFmp4;
     static string tsInit;
 
