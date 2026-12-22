@@ -739,6 +739,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static DateTime latestEdgeHashAt = DateTime.MinValue;
     static string latestEdgePriority = "na";
     static string lastCdnDomain;
+
+    // Диагностика Borth (эксперимент без браузера): первая часть заголовка (SHA-256 отпечаток среды, 64 hex),
+    // захваченная из реального запроса браузера. Значение не логируется.
+    static string lastBorthG0;
+    static DateTime lastBorthG0At;
     // «Следование» за клиентом: браузерный плеер Aport — основной источник сегментов, Mirage лишь перематывает его к позиции клиента.
     const int FollowFarSegments = 4;          // расхождение (в сегментах) между запросом клиента и последним сегментом браузера, после которого перематываем браузер
     const int FollowSeekCooldownMs = 3000;    // не чаще одной «следящей» перемотки за это время
@@ -2289,6 +2294,131 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
     #endregion
 
+    #region Borth probe
+    static readonly System.Net.Http.HttpClient borthProbeClient = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler
+    {
+        AutomaticDecompression = System.Net.DecompressionMethods.All,
+        UseCookies = false
+    }) { Timeout = TimeSpan.FromSeconds(20) };
+
+    /// <summary>
+    /// Эксперимент: можно ли получить MovieConfig (POST /bnsi/movies/{id}) без Playwright.
+    /// Берёт HTML iframe обычным HTTP, считает Borth (захваченный g0 + перестановка seed) и шлёт POST.
+    /// Логирует только статус, длины и наличие полей. Нужно, чтобы браузерная сессия хотя бы раз
+    /// запускалась (чтобы был захвачен g0). Только при Mirage.debug.
+    /// </summary>
+    [HttpGet]
+    [AllowAnonymous]
+    [Route("lite/mirage/borth/probe")]
+    async public Task<ActionResult> BorthProbe(string token_movie, long id_file, bool flag = false)
+    {
+        string traceId = CaptureTraceId();
+        if (!init.debug || string.IsNullOrEmpty(token_movie) || id_file <= 0)
+            return NotFound();
+
+        if (await IsRequestBlocked(rch: false))
+            return badInitMsg;
+
+        void P(string msg) => Diag("borth-probe", msg, traceId);
+        var steps = new List<string>();
+        void Step(string msg) { steps.Add(msg); P(msg); }
+
+        try
+        {
+            string g0 = lastBorthG0;
+            Step($"g0_present={!string.IsNullOrEmpty(g0)}; g0_age_s={(g0 == null ? -1 : (int)(DateTime.UtcNow - lastBorthG0At).TotalSeconds)}");
+            if (string.IsNullOrEmpty(g0))
+                return Json(new { ok = false, reason = "no_g0_captured_yet", hint = "start any episode once so the browser sends Borth", steps });
+
+            if (!hybridCache.TryGetValue($"mirage:source-page:{token_movie}", out string sourcePageUrl) ||
+                !TryNormalizeKinogoPageUrl(sourcePageUrl, out sourcePageUrl))
+                return Json(new { ok = false, reason = "source_page_unknown", steps });
+
+            string kinogoHtml = null, aportUrl = null;
+            await httpHydra.GetSpan(sourcePageUrl, safety: true, addheaders: HeadersModel.Init(
+                ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+                ("referer", "https://kinogo-fun.tv/")),
+                spanAction: html => { kinogoHtml = html.ToString(); TryExtractAportIframeUrl(kinogoHtml, sourcePageUrl, out aportUrl); });
+            Step($"kinogo_html={!string.IsNullOrEmpty(kinogoHtml)}; aport_url={!string.IsNullOrEmpty(aportUrl)}");
+            if (string.IsNullOrEmpty(aportUrl))
+                return Json(new { ok = false, reason = "aport_url_missing", steps });
+
+            string aportHtml = null;
+            await httpHydra.GetSpan(aportUrl, safety: true, addheaders: HeadersModel.Init(
+                ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8"),
+                ("referer", sourcePageUrl),
+                ("sec-fetch-dest", "iframe"),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-site", "cross-site")),
+                spanAction: html => { aportHtml = html.ToString(); });
+
+            string seed = AportBorth.ExtractSeed(aportHtml);
+            string refToken = Regex.Match(aportHtml ?? "", @"refToken:\s*'([^']+)'").Groups[1].Value;
+            string loadId = Regex.Match(aportHtml ?? "", @"loadId:\s*'([^']+)'").Groups[1].Value;
+            string token = HttpUtility.ParseQueryString(new Uri(aportUrl).Query)["token"];
+            Step($"aport_html={!string.IsNullOrEmpty(aportHtml)}; seed_len={seed?.Length ?? 0}; refToken_len={refToken.Length}; loadId_len={loadId.Length}; token_len={token?.Length ?? 0}");
+            if (string.IsNullOrEmpty(seed) || string.IsNullOrEmpty(refToken) || string.IsNullOrEmpty(loadId) || string.IsNullOrEmpty(token))
+                return Json(new { ok = false, reason = "iframe_fields_missing", steps });
+
+            var origin = new Uri(aportUrl).GetLeftPart(UriPartial.Authority);
+            string mode = Regex.IsMatch(aportHtml, @"type['""]?\s*:\s*['""]serial['""]") ? "serials" : "movies";
+            const string ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+            string currentSeed = seed;
+            var results = new List<object>();
+            for (int attempt = 1; attempt <= 2; attempt++)
+            {
+                string borth = AportBorth.Build(g0, currentSeed, flag);
+                using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, $"{origin}/bnsi/{mode}/{id_file}");
+                req.Headers.TryAddWithoutValidation("accept", "*/*");
+                req.Headers.TryAddWithoutValidation("accept-language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7");
+                req.Headers.TryAddWithoutValidation("borth", borth);
+                req.Headers.TryAddWithoutValidation("origin", origin);
+                req.Headers.TryAddWithoutValidation("referer", aportUrl);
+                req.Headers.TryAddWithoutValidation("user-agent", ua);
+                req.Headers.TryAddWithoutValidation("x-requested-with", "XMLHttpRequest");
+                req.Content = new System.Net.Http.FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["token"] = token,
+                    ["av1"] = "true",
+                    ["autoplay"] = "0",
+                    ["_ref"] = refToken,
+                    ["lid"] = loadId,
+                    ["audio"] = "",
+                    ["subtitle"] = ""
+                });
+
+                var sw = Stopwatch.StartNew();
+                using var resp = await borthProbeClient.SendAsync(req).ConfigureAwait(false);
+                string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                string nextSeed = resp.Headers.TryGetValues("borth", out var bv) ? string.Join("", bv) : null;
+                bool hasHls = false; int pncCount = -1; string keys = "-";
+                try
+                {
+                    var root = JObject.Parse(body);
+                    keys = string.Join(",", root.Properties().Select(x => x.Name));
+                    hasHls = root["hlsSource"] != null;
+                    pncCount = (root["pnc"] as JArray)?.Count ?? -1;
+                }
+                catch { }
+                Step($"attempt={attempt}; mode={mode}; status={(int)resp.StatusCode}; elapsed_ms={sw.ElapsedMilliseconds}; body_chars={body.Length}; json_keys={keys}; hlsSource={hasHls}; pnc_count={pncCount}; resp_borth_len={nextSeed?.Length ?? 0}");
+                results.Add(new { attempt, status = (int)resp.StatusCode, body_chars = body.Length, hlsSource = hasHls, pnc_count = pncCount, resp_borth_len = nextSeed?.Length ?? 0 });
+
+                if (!resp.IsSuccessStatusCode || string.IsNullOrEmpty(nextSeed))
+                    break;
+                currentSeed = nextSeed;
+            }
+
+            return Json(new { ok = true, flag, results, steps });
+        }
+        catch (Exception ex)
+        {
+            DiagException("borth-probe", ex, traceId);
+            return Json(new { ok = false, reason = "exception", type = ex.GetType().Name, steps });
+        }
+    }
+    #endregion
+
     #region Datavex probe
     /// <summary>
     /// Диагностическая проверка живого Datavex embed. Доступна только при включённом Mirage.debug.
@@ -2739,6 +2869,15 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         try { targetPathId = Regex.Match(new Uri(newUrl).AbsolutePath, @"/([0-9]+)$").Groups[1].Value; } catch { }
                         var originalHeaders = route.Request.Headers;
                         bool borthPresent = originalHeaders.TryGetValue("borth", out var borthValue);
+                        if (borthPresent && borthValue != null)
+                        {
+                            int borthSep = borthValue.IndexOf('|');
+                            if (borthSep == 64 && Regex.IsMatch(borthValue.Substring(0, 64), "^[0-9a-f]{64}$"))
+                            {
+                                lastBorthG0 = borthValue.Substring(0, 64);
+                                lastBorthG0At = DateTime.UtcNow;
+                            }
+                        }
                         string routeMode = movieRouteTest.Length > 0 ? movieRouteTest : "normal";
                         string transport = routeMode == "C" ? "fetch" : "browser_continue";
                         string postFields = SafePostFieldNames(route.Request.PostData);
