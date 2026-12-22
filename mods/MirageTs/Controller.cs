@@ -9,6 +9,7 @@ using Shared.Models.AppConf;
 using Shared.Models.Base;
 using Shared.Models.Templates;
 using Shared.PlaywrightCore;
+using Shared.Services;
 using Shared.Services.RxEnumerate;
 using System;
 using System.Collections.Generic;
@@ -38,6 +39,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackHeaders = new();
     static readonly ConcurrentDictionary<string, Dictionary<string, string>> resourceFallbackSessionHeaders = new(StringComparer.OrdinalIgnoreCase);
     static readonly ConcurrentDictionary<string, Lazy<Task<bool>>> resourceFallbackTasks = new();
+
+    // CDN блокирует сессию (403, x-vd=session_blocked), если запасные загрузки идут чаще ~1 раза в секунду
+    // (в логе только два интервала 0,85 с подряд предшествовали блокировке). Держим интервал между прямыми загрузками.
+    static readonly object fallbackRateLock = new();
+    static DateTime fallbackNextAllowed = DateTime.MinValue;
+    const int FallbackMinIntervalMs = 1300;
     static readonly ConcurrentDictionary<string, int> resourceSeekPositions = new();
     static readonly byte[] diagnosticFingerprintKey = CreateDiagnosticFingerprintKey();
 
@@ -263,9 +270,17 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     string type = Regex.Replace(json.Value<string>("type") ?? "none", @"[^A-Za-z0-9_-]", string.Empty);
                     if (type.Length > 40) type = type.Substring(0, 40);
                     string keys = string.Join(",", json.Properties().Select(p => Regex.Replace(p.Name, @"[^A-Za-z0-9_-]", string.Empty)).Where(k => k.Length > 0).Take(20));
+                    if (type == "config_update" && json["edge_hash"]?.Type == JTokenType.String)
+                    {
+                        latestEdgeHash = json.Value<string>("edge_hash");
+                        latestEdgeHashAt = DateTime.Now;
+                    }
                     var ttlToken = json["ttl"];
+                    var prioToken = json["edge_priority"];
+                    string edgePriority = prioToken != null && (prioToken.Type == JTokenType.Integer || prioToken.Type == JTokenType.Float) ? prioToken.ToString() : "missing";
+                    if (type == "config_update") latestEdgePriority = edgePriority;
                     string ttl = ttlToken != null && (ttlToken.Type == JTokenType.Integer || ttlToken.Type == JTokenType.Float) ? ttlToken.ToString() : "missing";
-                    return $"format=json; type={type}; keys={keys}; edge_hash_present={json["edge_hash"] != null}; playlist_hash_present={json["playlist_hash"] != null}; ttl_seconds={ttl}; chars={payload.Length}";
+                    return $"format=json; type={type}; keys={keys}; edge_hash_present={json["edge_hash"] != null}; playlist_hash_present={json["playlist_hash"] != null}; ttl_seconds={ttl}; edge_priority={edgePriority}; chars={payload.Length}";
                 }
                 catch { return $"format=text; chars={payload.Length}"; }
             }
@@ -322,6 +337,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         catch { return $"payload_parse_failed; body_chars={postData?.Length ?? 0}"; }
     }
 
+    // Активность самого браузерного плеера (запросы, WebSocket) не считается использованием: простой считается только по запросам клиента.
     static void TouchPlayerSession(IPage sessionPage)
     {
         try
@@ -426,12 +442,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
     {
         string lastState = "none";
         bool tabClicked = false, wasLoaded = false;
-        int tabAttempt = -1, masterSeenAttempt = -1, lastPlayClickAttempt = -1, playClicks = 0, tabRetries = 0;
+        int tabAttempt = -1, masterSeenAttempt = -1, lastPlayClickAttempt = -1, playClicks = 0, tabRetries = 0, tabReclicks = 0;
         try
         {
-            for (int attempt = 0; attempt < 40; attempt++)
+            // шаг опроса 250 мс (было 500): окно ожидания прежнее, 80 * 250 = 20 с
+            for (int attempt = 0; attempt < 80; attempt++)
             {
-                await Task.Delay(500).ConfigureAwait(false);
+                await Task.Delay(250).ConfigureAwait(false);
                 if (lazyPage.IsClosed || captured()) return;
 
                 string state;
@@ -464,13 +481,22 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     if (wasLoaded)
                     {
                         // Страница Kinogo перезагрузилась: iframe снова «ленивый», начинаем сначала.
-                        wasLoaded = false; tabClicked = false; playClicks = 0; masterSeenAttempt = -1; tabRetries = 0;
+                        wasLoaded = false; tabClicked = false; playClicks = 0; masterSeenAttempt = -1; tabRetries = 0; tabReclicks = 0;
                     }
 
                     if (!tabClicked)
                     {
                         tabClicked = true;
                         tabAttempt = attempt;
+                        await ClickAportTabAsync(lazyPage, traceId).ConfigureAwait(false);
+                    }
+                    else if (attempt - tabAttempt >= 4 && tabReclicks < 2)
+                    {
+                        // Через секунду iframe всё ещё без src: первый клик, вероятно, пришёл раньше скриптов страницы. Кликаем ещё раз
+                        // (iframe ещё не загружен, так что повторный reload плеера не страшен).
+                        tabAttempt = attempt;
+                        tabReclicks++;
+                        Diag("player-iframe", $"tab_reclick; n={tabReclicks}", traceId);
                         await ClickAportTabAsync(lazyPage, traceId).ConfigureAwait(false);
                     }
                     else if (attempt - tabAttempt >= 4)
@@ -494,8 +520,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 {
                     if (masterSeenAttempt < 0) masterSeenAttempt = attempt;
                     bool due = playClicks == 0
-                        ? attempt - masterSeenAttempt >= 2
-                        : attempt - lastPlayClickAttempt >= 16;
+                        ? attempt - masterSeenAttempt >= 2   // ~0,5 с после мастер-плейлиста (было 1 с)
+                        : attempt - lastPlayClickAttempt >= 8; // повторный клик через 2 с (было 4 с, раньше 8 с); при playing клик пропускается
                     if (due && playClicks < 2)
                     {
                         playClicks++;
@@ -707,6 +733,27 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
     // качество (2160 или нет), с которым открыт текущий плеер; hls текущего плеера в режиме fMP4; имя init-сегмента
     static int curentQuality;
+    static DateTime sessionStartedAt = DateTime.MinValue;
+    // Диагностика: последний edge_hash из WS config_update (только в памяти, в лог не пишется) и время его получения.
+    static string latestEdgeHash;
+    static DateTime latestEdgeHashAt = DateTime.MinValue;
+    static string latestEdgePriority = "na";
+    static string lastCdnDomain;
+    // «Следование» за клиентом: браузерный плеер Aport — основной источник сегментов, Mirage лишь перематывает его к позиции клиента.
+    const int FollowFarSegments = 4;          // расхождение (в сегментах) между запросом клиента и последним сегментом браузера, после которого перематываем браузер
+    const int FollowSeekCooldownMs = 3000;    // не чаще одной «следящей» перемотки за это время
+    static readonly ConcurrentDictionary<int, (string path, string tail)> browserSegments = new(); // номер сегмента -> файл кэша браузера (с любого CDN) и хвост имени (-f1-v1-a1), чтобы не перепутать дорожки
+    static int lastBrowserSegIndex = -1;
+    static int followTargetIndex = -1000;
+    static DateTime followSeekAt = DateTime.MinValue;
+    static bool followPending;
+    // Простой клиента: через IdlePauseSeconds без запросов плеер Aport ставится на паузу (не качает сегменты), на первый запрос клиента возобновляется кликом.
+    // Полное закрытие сессии: по сигналу /lite/mirage/stop (выход из плеера в Lampa) или через IdleCloseMinutes без запросов.
+    const int IdlePauseSeconds = 60;
+    const int IdleCloseMinutes = 30;       // страховка: обычно сессию закрывает /lite/mirage/stop при выходе из плеера в Lampa
+    static bool playerIdlePaused;
+    // Пауза плеера Aport после первого сегмента отключена: с паузой при свежем edge_hash CDN всё равно блокирует сессию (session_blocked, ~6 мин, лог 20); без паузы блокировок нет.
+    const bool PauseAportAfterFirstSegment = false;
     static bool tsFmp4;
     static string tsInit;
 
@@ -715,7 +762,27 @@ public class MirageController : BaseOnlineController<ModuleConf>
         Directory.CreateDirectory("cache/mirage");
         CoreInit.conf.WAF.limit_map.Insert(0, new WafLimitRootMap("^/lite/mirage/(trans|ts)/", new WafLimitMap { limit = 1000, second = 1 }));
 
-        timer = new Timer(_ => _ = CleanupIdlePlayerAsync(), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(1));
+        timer = new Timer(_ => _ = CleanupIdlePlayerAsync(), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
+    }
+
+    /// <summary>Закрывает сессию плеера и чистит кэш. Вызывать только под playerLifecycleLock.</summary>
+    static async Task CloseSessionLockedAsync()
+    {
+        var idlePage = page;
+        var idleBrowser = playerBrowser;
+        page = null;
+        playerBrowser = null;
+        lock (locker) curenthsl = default;
+        curentQuality = 0;
+        lock (seekLocker) lastSeekAt = DateTime.MinValue;
+        MirageResourceCache.Clear();
+        resourceFallbackHeaders.Clear();
+        resourceFallbackSessionHeaders.Clear();
+        resourceFallbackTasks.Clear();
+        resourceSeekPositions.Clear();
+
+        try { if (idlePage != null) await idlePage.CloseAsync().ConfigureAwait(false); } catch { }
+        try { idleBrowser?.Dispose(); } catch { }
     }
 
     static async Task CleanupIdlePlayerAsync()
@@ -725,26 +792,31 @@ public class MirageController : BaseOnlineController<ModuleConf>
             await playerLifecycleLock.WaitAsync().ConfigureAwait(false);
             try
             {
-                bool idle;
+                bool idle, idlePause = false;
+                IPage pausePage = null;
                 lock (locker)
-                    idle = page != null && DateTime.Now.AddMinutes(-5) > curenthsl.lastreq;
+                {
+                    idle = page != null && DateTime.Now.AddMinutes(-IdleCloseMinutes) > curenthsl.lastreq;
+                    if (!idle && page != null && !playerIdlePaused && DateTime.Now.AddSeconds(-IdlePauseSeconds) > curenthsl.lastreq)
+                    {
+                        playerIdlePaused = true;
+                        idlePause = true;
+                        pausePage = page;
+                    }
+                }
+                if (idlePause)
+                {
+                    try
+                    {
+                        await PostToAportPlayerAsync(pausePage, "{\"api\":\"pause\"}").ConfigureAwait(false);
+                        Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][timer][idle] pause sent; after_s={IdlePauseSeconds}");
+                    }
+                    catch (Exception ex) { Console.WriteLine($"[Mirage][{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}][timer][idle] pause failed: {ex.GetType().Name}"); }
+                }
                 if (!idle) return;
+                playerIdlePaused = false;
 
-                var idlePage = page;
-                var idleBrowser = playerBrowser;
-                page = null;
-                playerBrowser = null;
-                lock (locker) curenthsl = default;
-                curentQuality = 0;
-                lock (seekLocker) lastSeekAt = DateTime.MinValue;
-                MirageResourceCache.Clear();
-                resourceFallbackHeaders.Clear();
-                resourceFallbackSessionHeaders.Clear();
-                resourceFallbackTasks.Clear();
-                resourceSeekPositions.Clear();
-
-                try { if (idlePage != null) await idlePage.CloseAsync().ConfigureAwait(false); } catch { }
-                try { idleBrowser?.Dispose(); } catch { }
+                await CloseSessionLockedAsync().ConfigureAwait(false);
             }
             finally { playerLifecycleLock.Release(); }
         }
@@ -1190,6 +1262,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (movieRouteTest.Length == 0 && curenthsl.id_file == id_file && curenthsl.token_movie == token_movie && curentQuality == quality && page != null)
             {
                 hls = curenthsl.hls;
+                lock (locker) curenthsl.lastreq = DateTime.Now;
                 Diag("video", "reusing cached player session");
             }
             else
@@ -1201,6 +1274,10 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     Diag("video", "failed: Kinogo source page URL is missing from metadata cache");
                     return OnError();
                 }
+                lastCdnDomain = null;
+                browserSegments.Clear(); lastBrowserSegIndex = -1; followTargetIndex = -1000; followSeekAt = DateTime.MinValue; followPending = false; playerIdlePaused = false;
+                latestEdgeHash = null; // edge_hash принадлежит конкретной WS-сессии: старый для новой сессии не подходит
+                latestEdgeHashAt = DateTime.MinValue;
                 hls = await goMovie(sourcePageUrl, id_file, quality, traceId, movieRouteTest);
                 if (hls == null) { Diag("video", "failed: player did not capture HLS"); return OnError(); }
                 Diag("video", "player returned HLS");
@@ -1208,6 +1285,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 lock (locker)
                     curenthsl = (hls, id_file, token_movie, 0, DateTime.Now);
                 curentQuality = quality;
+                sessionStartedAt = DateTime.Now;
             }
         }
         finally { playerLifecycleLock.Release(); }
@@ -1346,6 +1424,46 @@ public class MirageController : BaseOnlineController<ModuleConf>
         }
     }
 
+    /// <summary>
+    /// Ждёт своей очереди на прямую загрузку (не чаще раза в FallbackMinIntervalMs). Слот занимается только в момент старта,
+    /// поэтому запрос, который клиент уже отменил (перемотка на ТВ шлёт серию запросов подряд), слот не расходует.
+    /// false - клиент отключился, загружать не нужно.
+    /// </summary>
+    async Task<bool> WaitFallbackSlotAsync(string resourceId, string traceId, CancellationToken ct)
+    {
+        // Загрузка этого ресурса уже идёт - новый запрос просто присоединится к ней.
+        if (resourceFallbackTasks.ContainsKey(resourceId))
+            return !ct.IsCancellationRequested;
+
+        bool logged = false;
+        while (true)
+        {
+            if (ct.IsCancellationRequested)
+                return false;
+
+            TimeSpan wait;
+            lock (fallbackRateLock)
+            {
+                var now = DateTime.UtcNow;
+                if (fallbackNextAllowed <= now)
+                {
+                    fallbackNextAllowed = now.AddMilliseconds(FallbackMinIntervalMs);
+                    return true;
+                }
+                wait = fallbackNextAllowed - now;
+            }
+
+            if (!logged)
+            {
+                logged = true;
+                Diag("cache-fallback", $"throttle; resource={resourceId}; wait_ms={(int)wait.TotalMilliseconds}", traceId);
+            }
+
+            try { await Task.Delay(wait, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return false; }
+        }
+    }
+
     async Task<bool> TryDownloadResource(MirageResourceCache.Resource resource, string reason, string traceId, IPage sourcePage)
     {
         if (resource == null)
@@ -1391,7 +1509,25 @@ public class MirageController : BaseOnlineController<ModuleConf>
             }
 
             TryGetFallbackHeaders(resource, out var headers, out string headerSource);
-            Diag("cache-fallback", $"start; resource={resource.Id}; trigger={reason}; header_source={headerSource}; forwarded_headers={string.Join(",", headers.Keys)}", traceId);
+            // Для сегментов Aport ждёт в Accepts-Controls самый свежий edge_hash из WS config_update (в HAR и в логах совпадает 100%);
+            // захваченное значение устаревает, если браузер не запрашивает новые сегменты. Для .m3u8 (значение из pnc) ничего не меняем.
+            string edgeOverride = "skipped";
+            try
+            {
+                string edge = latestEdgeHash;
+                bool isManifest = resource.Url != null && Regex.IsMatch(resource.Url.Split('?')[0], @"\.m3u8$", RegexOptions.IgnoreCase);
+                if (isManifest) edgeOverride = "manifest";
+                else if (string.IsNullOrEmpty(edge)) edgeOverride = "no_edge_hash";
+                else if ((DateTime.Now - latestEdgeHashAt).TotalSeconds > 180) edgeOverride = "edge_hash_too_old";
+                else
+                {
+                    bool same = headers.TryGetValue("accepts-controls", out var oldAc) && string.Equals(oldAc, edge, StringComparison.Ordinal);
+                    headers["accepts-controls"] = edge;
+                    edgeOverride = same ? "same" : "replaced";
+                }
+            }
+            catch { edgeOverride = "error"; }
+            Diag("cache-fallback", $"start; resource={resource.Id}; trigger={reason}; header_source={headerSource}; edge_override={edgeOverride}; forwarded_headers={string.Join(",", headers.Keys)}", traceId);
             var response = await currentPage.Context.APIRequest.GetAsync(
                 resource.Url,
                 new APIRequestContextOptions
@@ -1404,7 +1540,14 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 if (response.Status != 200)
                 {
-                    Diag("cache-fallback", $"failed; resource={resource.Id}; result=http_status; status={response.Status}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                    string xvd = response.Headers.TryGetValue("x-vd", out var xv) ? xv : "none";
+                    Diag("cache-fallback", $"failed; resource={resource.Id}; result=http_status; status={response.Status}; x_vd={xvd}; session_age_s={(sessionStartedAt == DateTime.MinValue ? -1 : (int)(DateTime.Now - sessionStartedAt).TotalSeconds)}; elapsed_ms={sw.ElapsedMilliseconds}", traceId);
+                    if (response.Status == 403 && (string.Equals(xvd, "session_blocked", StringComparison.OrdinalIgnoreCase) || string.Equals(xvd, "stream_token_invalid", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        // Сессия заблокирована на стороне CDN: следующий /video не должен переиспользовать её, а создаёт новую.
+                        curentQuality = 0;
+                        Diag("player-session", $"invalidated; reason={xvd}", traceId);
+                    }
                     return false;
                 }
 
@@ -1461,9 +1604,20 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
 
     /// <summary>Ждёт появления ресурса, захваченного Playwright, при необходимости перематывая плеер.</summary>
-    async Task<string> WaitCacheFile(string resourceId)
+    async Task<string> WaitCacheFile(string resourceId, CancellationToken ct = default)
     {
         lock (locker) curenthsl.lastreq = DateTime.Now;
+        bool resumeFromIdle;
+        lock (locker) { resumeFromIdle = playerIdlePaused; playerIdlePaused = false; }
+        if (resumeFromIdle && page != null)
+        {
+            try
+            {
+                bool notVisible = await ClickAportPlayerAsync(page, 0, CaptureTraceId()).ConfigureAwait(false);
+                Diag("idle-resume", $"click_done; iframe_not_visible={notVisible}");
+            }
+            catch (Exception ex) { DiagException("idle-resume", ex); }
+        }
         var sw = Stopwatch.StartNew();
         IPage resourcePage = page;
         if (!MirageResourceCache.TryGet(resourceId, out var resource))
@@ -1481,6 +1635,42 @@ public class MirageController : BaseOnlineController<ModuleConf>
         int.TryParse(Regex.Match(name, "seg-([0-9]+)").Groups[1].Value, out int indexSeg);
         bool initialHit = System.IO.File.Exists(path);
         Diag("cache-wait", $"resource={resourceId}; result={(initialHit ? "cache_hit" : "cache_miss")}; type={resource.ContentType}; extension={resource.Extension}; segment_index={indexSeg}");
+        // Тот же сегмент (по номеру), уже скачанный браузером с другого CDN или по другому адресу, - берём его, а не качаем заново.
+        if (!initialHit && TryGetBrowserSegment(resource, indexSeg, out var browserPath))
+        {
+            Diag("cache-wait", $"resource={resourceId}; result=available_by_index; segment_index={indexSeg}; elapsed_ms={sw.ElapsedMilliseconds}");
+            return browserPath;
+        }
+        // Следование: если клиент просит место далеко от того, что качает браузер, перематываем браузер туда (он дальше качает вперёд сам).
+        if (!initialHit && indexSeg > 0 && string.Equals(resource.Extension, ".m4s", StringComparison.OrdinalIgnoreCase) &&
+            resourceSeekPositions.TryGetValue(resourceId, out int followSeek) && followSeek > 0 && resourcePage != null)
+        {
+            int browserIdx = lastBrowserSegIndex;
+            bool far = browserIdx < 0 || Math.Abs(indexSeg - browserIdx) > FollowFarSegments;
+            bool alreadyHeaded, cooldown;
+            lock (seekLocker)
+            {
+                alreadyHeaded = DateTime.UtcNow - followSeekAt < TimeSpan.FromSeconds(20) && Math.Abs(indexSeg - followTargetIndex) <= 8;
+                cooldown = DateTime.UtcNow - followSeekAt < TimeSpan.FromMilliseconds(FollowSeekCooldownMs);
+                if (far && !alreadyHeaded && !cooldown)
+                {
+                    followSeekAt = DateTime.UtcNow;
+                    followTargetIndex = indexSeg;
+                    followPending = true;
+                }
+                else far = false;
+            }
+            if (far)
+            {
+                Diag("follow-seek", $"request; resource={resourceId}; client_index={indexSeg}; browser_index={browserIdx}; seek_seconds={followSeek}");
+                try
+                {
+                    await PostToAportPlayerAsync(resourcePage, "{\"api\":\"seek\",\"value\":" + followSeek + "}");
+                    Diag("follow-seek", $"sent; resource={resourceId}; seek_seconds={followSeek}");
+                }
+                catch (Exception ex) { DiagException("follow-seek", ex); }
+            }
+        }
         var timeout = TimeSpan.FromSeconds(20);
         int seekAttempts = 0;
         bool fallbackAttempted = false;
@@ -1488,6 +1678,17 @@ public class MirageController : BaseOnlineController<ModuleConf>
         bool fallbackRetriedWithHeaders = false;
         while (!System.IO.File.Exists(path) && sw.Elapsed < timeout)
         {
+            // Браузер мог скачать этот номер уже после начала ожидания (например, после перемотки или смены CDN).
+            if (TryGetBrowserSegment(resource, indexSeg, out var lateBrowserPath))
+            {
+                Diag("cache-wait", $"resource={resourceId}; result=available_by_index; segment_index={indexSeg}; elapsed_ms={sw.ElapsedMilliseconds}; late=true");
+                return lateBrowserPath;
+            }
+            if (ct.IsCancellationRequested)
+            {
+                Diag("cache-wait", $"resource={resourceId}; result=client_aborted; elapsed_ms={sw.ElapsedMilliseconds}");
+                return null;
+            }
             if (!ReferenceEquals(page, resourcePage))
             {
                 Diag("cache-wait", $"resource={resourceId}; result=stale_player_session; elapsed_ms={sw.ElapsedMilliseconds}");
@@ -1496,10 +1697,16 @@ public class MirageController : BaseOnlineController<ModuleConf>
             if (!fallbackAttempted)
             {
                 fallbackAttempted = true;
-                if (sw.Elapsed < TimeSpan.FromSeconds(1))
-                    await Task.Delay(TimeSpan.FromSeconds(1) - sw.Elapsed).ConfigureAwait(false);
+                // даём браузеру 300 мс самому положить сегмент в кэш, потом качаем напрямую (было 1 с)
+                if (sw.Elapsed < TimeSpan.FromMilliseconds(300))
+                    await Task.Delay(TimeSpan.FromMilliseconds(300) - sw.Elapsed).ConfigureAwait(false);
 
                 fallbackStartedWithoutHeaders = !HasFallbackContext(resource);
+                if (!await WaitFallbackSlotAsync(resourceId, CaptureTraceId(), ct).ConfigureAwait(false))
+                {
+                    Diag("cache-wait", $"resource={resourceId}; result=client_aborted; elapsed_ms={sw.ElapsedMilliseconds}");
+                    return null;
+                }
                 if (await TryDownloadResource(resource, "cache_miss", CaptureTraceId(), resourcePage).ConfigureAwait(false))
                     break;
             }
@@ -1511,6 +1718,11 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 fallbackRetriedWithHeaders = true;
                 Diag("cache-fallback", $"retry; resource={resourceId}; trigger=headers_became_available");
+                if (!await WaitFallbackSlotAsync(resourceId, CaptureTraceId(), ct).ConfigureAwait(false))
+                {
+                    Diag("cache-wait", $"resource={resourceId}; result=client_aborted; elapsed_ms={sw.ElapsedMilliseconds}");
+                    return null;
+                }
                 if (await TryDownloadResource(resource, "headers_became_available", CaptureTraceId(), resourcePage).ConfigureAwait(false))
                     break;
             }
@@ -1532,18 +1744,35 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 }
                 else if (seek > 0)
                     Diag("cache-seek", $"resource={resourceId}; decision=skipped; segment_index={indexSeg}; seek_seconds={seek}; timing_source=extinf; retry_cooldown_active={curenthsl.lastseek == seek}; page_available={page != null}");
-                await Task.Delay(seek > 0 ? 4_000 : 1_000);
+                await Task.Delay(seek > 0 ? 4_000 : 250);
             }
             else
             {
                 Diag("cache-seek", $"resource={resourceId}; decision=skipped; reason=playlist_timing_unavailable; segment_index={indexSeg}");
-                await Task.Delay(1_000);
+                await Task.Delay(250);
             }
         }
         bool exists = System.IO.File.Exists(path);
         long bytes = exists ? new FileInfo(path).Length : 0;
         Diag("cache-wait", $"resource={resourceId}; result={(exists ? "available" : "timeout")}; elapsed_ms={sw.ElapsedMilliseconds}; bytes={bytes}; seek_attempts={seekAttempts}");
         return exists ? path : null;
+    }
+
+    static string SegmentTail(string url)
+    {
+        try { return Regex.Replace(Path.GetFileNameWithoutExtension(new Uri(url).AbsolutePath), @"^seg-[0-9]+", string.Empty); }
+        catch { return string.Empty; }
+    }
+
+    /// <summary>Тот же сегмент (по номеру и хвосту имени), уже скачанный браузером, в том числе с другого CDN.</summary>
+    static bool TryGetBrowserSegment(MirageResourceCache.Resource resource, int indexSeg, out string path)
+    {
+        path = null;
+        if (indexSeg <= 0 || !string.Equals(resource.Extension, ".m4s", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!browserSegments.TryGetValue(indexSeg, out var entry) || !System.IO.File.Exists(entry.path)) return false;
+        if (!string.Equals(entry.tail, SegmentTail(resource.Url), StringComparison.Ordinal)) return false;
+        path = entry.path;
+        return true;
     }
 
     /// <summary>Файл мог быть ещё открыт на запись Playwright — повторяем чтение.</summary>
@@ -1565,6 +1794,49 @@ public class MirageController : BaseOnlineController<ModuleConf>
     }
     #endregion
 
+    /// <summary>Клиентский плагин Lampa: сообщает серверу о выходе из плеера, чтобы закрыть сессию сразу.</summary>
+    [HttpGet]
+    [AllowAnonymous]
+    [Route("mirage.js")]
+    [Route("mirage/js/{token}")]
+    public ActionResult MirageJs(string token)
+    {
+        string plugin = FileCache.ReadAllText($"{ModInit.modpath}/plugin.js", "mirage.js")
+            .Replace("{localhost}", host);
+
+        return ContentTo(plugin, "application/javascript; charset=utf-8");
+    }
+
+    /// <summary>Вызывается плагином при закрытии плеера в Lampa (не при паузе): закрывает браузерную сессию.</summary>
+    [HttpGet]
+    [HttpPost]
+    [AllowAnonymous]
+    [Route("lite/mirage/stop")]
+    async public Task<ActionResult> Stop()
+    {
+        // Если сейчас создаётся новая сессия (например, автопереход на следующую серию: destroy старого плеера и /video нового идут почти одновременно),
+        // сигнал выхода относится к старой сессии и не должен закрыть новую.
+        if (!await playerLifecycleLock.WaitAsync(0).ConfigureAwait(false))
+        {
+            Diag("stop", "skipped; reason=session_start_in_progress");
+            return ContentTo("{\"ok\":true,\"skipped\":true}");
+        }
+
+        bool closed = false;
+        try
+        {
+            if (page != null && (sessionStartedAt == DateTime.MinValue || DateTime.Now - sessionStartedAt > TimeSpan.FromSeconds(3)))
+            {
+                await CloseSessionLockedAsync().ConfigureAwait(false);
+                closed = true;
+            }
+        }
+        finally { playerLifecycleLock.Release(); }
+
+        Diag("stop", $"client_exit; session_closed={closed}");
+        return ContentTo("{\"ok\":true}");
+    }
+
     [HttpGet]
     [AllowAnonymous]
     [Route("lite/mirage/trans/{resourceId}")]
@@ -1580,7 +1852,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             Diag("local-trans", $"result=404; reason=unknown_resource_id; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
             return NotFound();
         }
-        string path = await WaitCacheFile(resourceId);
+        string path = await WaitCacheFile(resourceId, HttpContext.RequestAborted);
         if (path == null)
         {
             Diag("local-trans", $"result=404; reason=cache_file_unavailable; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
@@ -1846,7 +2118,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
             return NotFound();
         }
 
-        string path = await WaitCacheFile(resourceId);
+        string path = await WaitCacheFile(resourceId, HttpContext.RequestAborted);
         if (path == null)
         {
             Diag("local-ts", $"result=404; reason=cache_file_unavailable; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
@@ -1874,7 +2146,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 Diag("local-ts", $"result=404; reason=init_resource_missing; resource={resourceId}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
                 return NotFound();
             }
-            string initPath = await WaitCacheFile(initResource.Id);
+            string initPath = await WaitCacheFile(initResource.Id, HttpContext.RequestAborted);
             if (initPath == null)
             {
                 Diag("local-ts", $"result=404; reason=init_segment_unavailable; resource={resourceId}; init_resource={initResource.Id}; elapsed_ms={requestTimer.ElapsedMilliseconds}");
@@ -2286,7 +2558,6 @@ public class MirageController : BaseOnlineController<ModuleConf>
                 try
                 {
                     if (!ReferenceEquals(page, sessionPage)) return;
-                    TouchPlayerSession(sessionPage);
                     if (IsAllPlayEvents(request.Url) && request.Method == "POST")
                         PlayerDiag("allplay-events", $"request; {SafeAllPlayEventsSummary(request.PostData)}; {SafePostSecretSummary(request.PostData)}; {SafeQuerySecretSummary(request.Url)}");
                     if (IsDatavexPing(request.Url))
@@ -2298,6 +2569,27 @@ public class MirageController : BaseOnlineController<ModuleConf>
                         MirageResourceCache.TryGetByUrl(request.Url, out var registeredResource))
                     {
                         int headerCount = RememberResourceRequestHeaders(registeredResource.Id, registeredResource.Url, request.Headers);
+                        try
+                        {
+                            string host = new Uri(request.Url).Host;
+                            string[] parts = host.Split('.');
+                            string domain = parts.Length >= 2 ? string.Join(".", parts.Skip(parts.Length - 2)) : host;
+                            if (!string.Equals(domain, lastCdnDomain, StringComparison.OrdinalIgnoreCase))
+                            {
+                                PlayerDiag("cdn-host", $"changed; from={lastCdnDomain ?? "none"}; to={domain}; edge_priority={latestEdgePriority}; session_age_s={(sessionStartedAt == DateTime.MinValue ? -1 : (int)(DateTime.Now - sessionStartedAt).TotalSeconds)}");
+                                lastCdnDomain = domain;
+                            }
+                        }
+                        catch { }
+                        try
+                        {
+                            string edge = latestEdgeHash;
+                            string ac = request.Headers.FirstOrDefault(h => string.Equals(h.Key, "accepts-controls", StringComparison.OrdinalIgnoreCase)).Value;
+                            string cmp = string.IsNullOrEmpty(edge) || string.IsNullOrEmpty(ac) ? "na" : (string.Equals(edge, ac, StringComparison.Ordinal) ? "true" : "false");
+                            string lens = $"edge_len={edge?.Length ?? 0}; ac_len={ac?.Length ?? 0}";
+                            PlayerDiag("edge-hash-check", $"resource={registeredResource.Id}; matches={cmp}; {lens}; edge_age_s={(latestEdgeHashAt == DateTime.MinValue ? -1 : (int)(DateTime.Now - latestEdgeHashAt).TotalSeconds)}");
+                        }
+                        catch { }
                         PlayerDiag("network-request-headers",
                             $"resource={registeredResource.Id}; captured={headerCount > 0}; header_count={headerCount}; header_names={string.Join(",", request.Headers.Keys.Where(k => new[] { "accept", "accept-language", "authorization", "authorizations", "accepts-controls", "origin", "referer", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "user-agent" }.Contains(k, StringComparer.OrdinalIgnoreCase)))}");
                     }
@@ -2369,12 +2661,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     socket.FrameSent += (_, frame) =>
                     {
-                        try { TouchPlayerSession(sessionPage); PlayerDiag("player-websocket-frame", $"direction=sent; {SafeAllPlayFrameSummary(frame)}"); }
+                        try { PlayerDiag("player-websocket-frame", $"direction=sent; {SafeAllPlayFrameSummary(frame)}"); }
                         catch (Exception ex) { PlayerDiagException("player-websocket-frame", ex); }
                     };
                     socket.FrameReceived += (_, frame) =>
                     {
-                        try { TouchPlayerSession(sessionPage); PlayerDiag("player-websocket-frame", $"direction=received; {SafeAllPlayFrameSummary(frame)}"); }
+                        try { PlayerDiag("player-websocket-frame", $"direction=received; {SafeAllPlayFrameSummary(frame)}"); }
                         catch (Exception ex) { PlayerDiagException("player-websocket-frame", ex); }
                     };
                     socket.SocketError += (_, error) =>
@@ -2666,7 +2958,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
                             {
                                 tcsPageResponse.TrySetResult(true);
                                 PlayerDiag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; source=fallback");
-                                try
+                                if (!PauseAportAfterFirstSegment) PlayerDiag("player-pause", $"skipped; resource={resource.Id}");
+                                else try
                                 {
                                     await PostToAportPlayerAsync(sessionPage, "{\"api\":\"pause\"}").ConfigureAwait(false);
                                     PlayerDiag("player-pause", $"result=sent; resource={resource.Id}");
@@ -2714,13 +3007,28 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     MirageResourceCache.Save(resource, body);
                     Interlocked.Increment(ref capturedResources);
+                    if (segment && string.Equals(resource.Extension, ".m4s", StringComparison.OrdinalIgnoreCase) &&
+                        int.TryParse(Regex.Match(Path.GetFileName(new Uri(resource.Url).AbsolutePath), "seg-([0-9]+)").Groups[1].Value, out int browserIdx) && browserIdx > 0)
+                    {
+                        if (ReferenceEquals(page, sessionPage)) // сессию могли заменить, пока читалось тело ответа
+                        {
+                            browserSegments[browserIdx] = (resource.CachePath, SegmentTail(resource.Url));
+                            lastBrowserSegIndex = browserIdx;
+                            if (followPending && Math.Abs(browserIdx - followTargetIndex) <= 3)
+                            {
+                                followPending = false;
+                                PlayerDiag("follow-seek", $"effect; target_index={followTargetIndex}; browser_index={browserIdx}; elapsed_ms={(int)(DateTime.UtcNow - followSeekAt).TotalMilliseconds}");
+                            }
+                        }
+                    }
                     PlayerDiag("network-cache", $"saved; resource={resource.Id}; type={contentType}; playlist={playlist}; segment={segment}; bytes={body.Length}");
 
                     if (segment && !tcsPageResponse.Task.IsCompleted)
                     {
                         tcsPageResponse.TrySetResult(true);
                         PlayerDiag("player-pause", $"request; reason=first_media_segment; resource={resource.Id}; bytes={body.Length}");
-                        try
+                        if (!PauseAportAfterFirstSegment) PlayerDiag("player-pause", $"skipped; resource={resource.Id}");
+                        else try
                         {
                             await PostToAportPlayerAsync(sessionPage, "{\"api\":\"pause\"}").ConfigureAwait(false);
                             PlayerDiag("player-pause", $"result=sent; resource={resource.Id}");
