@@ -733,8 +733,8 @@ public class MirageController : BaseOnlineController<ModuleConf>
     // Диагностика: последний edge_hash из WS config_update (только в памяти, в лог не пишется) и время его получения.
     static string latestEdgeHash;
     static DateTime latestEdgeHashAt = DateTime.MinValue;
-    // Пауза плеера Aport после первого сегмента: при паузе токен потока истекает ~через 3 минуты (stream_token_invalid), поэтому выключено.
-    const bool PauseAportAfterFirstSegment = false;
+    // Пауза плеера Aport после первого сегмента. Токен сегментов (Accepts-Controls) теперь берётся из WS edge_hash, а не из захваченных заголовков, поэтому пауза безопасна.
+    const bool PauseAportAfterFirstSegment = true;
     static bool tsFmp4;
     static string tsInit;
 
