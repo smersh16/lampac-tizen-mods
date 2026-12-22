@@ -738,6 +738,13 @@ public class MirageController : BaseOnlineController<ModuleConf>
     static DateTime latestEdgeHashAt = DateTime.MinValue;
     static string latestEdgePriority = "na";
     static string lastCdnDomain;
+    // «Следование» за клиентом: браузерный плеер Aport — основной источник сегментов, Mirage лишь перематывает его к позиции клиента.
+    const int FollowFarSegments = 4;          // расхождение (в сегментах) между запросом клиента и последним сегментом браузера, после которого перематываем браузер
+    const int FollowSeekCooldownMs = 3000;    // не чаще одной «следящей» перемотки за это время
+    static readonly ConcurrentDictionary<int, string> browserSegments = new(); // номер сегмента -> файл кэша, скачанный браузером (с любого CDN)
+    static int lastBrowserSegIndex = -1;
+    static int followTargetIndex = -1000;
+    static DateTime followSeekAt = DateTime.MinValue;
     // Пауза плеера Aport после первого сегмента отключена: с паузой при свежем edge_hash CDN всё равно блокирует сессию (session_blocked, ~6 мин, лог 20); без паузы блокировок нет.
     const bool PauseAportAfterFirstSegment = false;
     static bool tsFmp4;
@@ -1236,6 +1243,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     return OnError();
                 }
                 lastCdnDomain = null;
+                browserSegments.Clear(); lastBrowserSegIndex = -1; followTargetIndex = -1000; followSeekAt = DateTime.MinValue;
                 latestEdgeHash = null; // edge_hash принадлежит конкретной WS-сессии: старый для новой сессии не подходит
                 latestEdgeHashAt = DateTime.MinValue;
                 hls = await goMovie(sourcePageUrl, id_file, quality, traceId, movieRouteTest);
@@ -1584,6 +1592,42 @@ public class MirageController : BaseOnlineController<ModuleConf>
         int.TryParse(Regex.Match(name, "seg-([0-9]+)").Groups[1].Value, out int indexSeg);
         bool initialHit = System.IO.File.Exists(path);
         Diag("cache-wait", $"resource={resourceId}; result={(initialHit ? "cache_hit" : "cache_miss")}; type={resource.ContentType}; extension={resource.Extension}; segment_index={indexSeg}");
+        // Тот же сегмент (по номеру), уже скачанный браузером с другого CDN или по другому адресу, - берём его, а не качаем заново.
+        if (!initialHit && indexSeg > 0 && string.Equals(resource.Extension, ".m4s", StringComparison.OrdinalIgnoreCase) &&
+            browserSegments.TryGetValue(indexSeg, out var browserPath) && System.IO.File.Exists(browserPath))
+        {
+            Diag("cache-wait", $"resource={resourceId}; result=available_by_index; segment_index={indexSeg}; elapsed_ms={sw.ElapsedMilliseconds}");
+            return browserPath;
+        }
+        // Следование: если клиент просит место далеко от того, что качает браузер, перематываем браузер туда (он дальше качает вперёд сам).
+        if (!initialHit && indexSeg > 0 && string.Equals(resource.Extension, ".m4s", StringComparison.OrdinalIgnoreCase) &&
+            resourceSeekPositions.TryGetValue(resourceId, out int followSeek) && followSeek > 0 && resourcePage != null)
+        {
+            int browserIdx = lastBrowserSegIndex;
+            bool far = browserIdx < 0 || Math.Abs(indexSeg - browserIdx) > FollowFarSegments;
+            bool alreadyHeaded, cooldown;
+            lock (seekLocker)
+            {
+                alreadyHeaded = DateTime.UtcNow - followSeekAt < TimeSpan.FromSeconds(20) && Math.Abs(indexSeg - followTargetIndex) <= 8;
+                cooldown = DateTime.UtcNow - followSeekAt < TimeSpan.FromMilliseconds(FollowSeekCooldownMs);
+                if (far && !alreadyHeaded && !cooldown)
+                {
+                    followSeekAt = DateTime.UtcNow;
+                    followTargetIndex = indexSeg;
+                }
+                else far = false;
+            }
+            if (far)
+            {
+                Diag("follow-seek", $"request; resource={resourceId}; client_index={indexSeg}; browser_index={browserIdx}; seek_seconds={followSeek}");
+                try
+                {
+                    await PostToAportPlayerAsync(resourcePage, "{\"api\":\"seek\",\"value\":" + followSeek + "}");
+                    Diag("follow-seek", $"sent; resource={resourceId}; seek_seconds={followSeek}");
+                }
+                catch (Exception ex) { DiagException("follow-seek", ex); }
+            }
+        }
         var timeout = TimeSpan.FromSeconds(20);
         int seekAttempts = 0;
         bool fallbackAttempted = false;
@@ -2854,6 +2898,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
 
                     MirageResourceCache.Save(resource, body);
                     Interlocked.Increment(ref capturedResources);
+                    if (segment && string.Equals(resource.Extension, ".m4s", StringComparison.OrdinalIgnoreCase) &&
+                        int.TryParse(Regex.Match(Path.GetFileName(new Uri(resource.Url).AbsolutePath), "seg-([0-9]+)").Groups[1].Value, out int browserIdx) && browserIdx > 0)
+                    {
+                        browserSegments[browserIdx] = resource.CachePath;
+                        lastBrowserSegIndex = browserIdx;
+                    }
                     PlayerDiag("network-cache", $"saved; resource={resource.Id}; type={contentType}; playlist={playlist}; segment={segment}; bytes={body.Length}");
 
                     if (segment && !tcsPageResponse.Task.IsCompleted)
