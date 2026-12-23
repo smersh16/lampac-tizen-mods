@@ -1431,6 +1431,10 @@ public class MirageController : BaseOnlineController<ModuleConf>
     /// </summary>
     async Task<bool> WaitFallbackSlotAsync(string resourceId, string traceId, CancellationToken ct)
     {
+        // Загрузка этого ресурса уже идёт - новый запрос просто присоединится к ней.
+        if (resourceFallbackTasks.ContainsKey(resourceId))
+            return !ct.IsCancellationRequested;
+
         bool logged = false;
         while (true)
         {
