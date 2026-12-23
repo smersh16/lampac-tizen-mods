@@ -1429,13 +1429,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
     /// поэтому запрос, который клиент уже отменил (перемотка на ТВ шлёт серию запросов подряд), слот не расходует.
     /// false - клиент отключился, загружать не нужно.
     /// </summary>
-    async Task<bool> WaitFallbackSlotAsync(string resourceId, string traceId, IPage sourcePage, CancellationToken ct)
+    async Task<bool> WaitFallbackSlotAsync(string resourceId, string traceId, CancellationToken ct)
     {
         bool logged = false;
         while (true)
         {
-            // Не занимаем очередь отменённым запросом или уже заменённой сессией плеера.
-            if (ct.IsCancellationRequested || sourcePage == null || !ReferenceEquals(page, sourcePage))
+            if (ct.IsCancellationRequested)
                 return false;
 
             TimeSpan wait;
@@ -1461,7 +1460,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         }
     }
 
-    async Task<bool> TryDownloadResource(MirageResourceCache.Resource resource, string reason, string traceId, IPage sourcePage, CancellationToken ct = default)
+    async Task<bool> TryDownloadResource(MirageResourceCache.Resource resource, string reason, string traceId, IPage sourcePage)
     {
         if (resource == null)
             return false;
@@ -1474,17 +1473,7 @@ public class MirageController : BaseOnlineController<ModuleConf>
         var attempt = resourceFallbackTasks.GetOrAdd(
             resource.Id,
             _ => new Lazy<Task<bool>>(
-                async () =>
-                {
-                    if (System.IO.File.Exists(resource.CachePath))
-                        return true;
-                    if (!await WaitFallbackSlotAsync(resource.Id, traceId, sourcePage, ct).ConfigureAwait(false))
-                    {
-                        Diag("cache-fallback", $"skipped; resource={resource.Id}; trigger={reason}; reason={(ct.IsCancellationRequested ? "client_aborted" : "stale_player_session")}", traceId);
-                        return false;
-                    }
-                    return await DownloadResourceFallback(resource, reason, traceId, sourcePage).ConfigureAwait(false);
-                },
+                () => DownloadResourceFallback(resource, reason, traceId, sourcePage),
                 LazyThreadSafetyMode.ExecutionAndPublication));
 
         bool success = await attempt.Value.ConfigureAwait(false);
@@ -1712,7 +1701,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
                     await Task.Delay(TimeSpan.FromMilliseconds(300) - sw.Elapsed).ConfigureAwait(false);
 
                 fallbackStartedWithoutHeaders = !HasFallbackContext(resource);
-                if (await TryDownloadResource(resource, "cache_miss", CaptureTraceId(), resourcePage, ct).ConfigureAwait(false))
+                if (!await WaitFallbackSlotAsync(resourceId, CaptureTraceId(), ct).ConfigureAwait(false))
+                {
+                    Diag("cache-wait", $"resource={resourceId}; result=client_aborted; elapsed_ms={sw.ElapsedMilliseconds}");
+                    return null;
+                }
+                if (await TryDownloadResource(resource, "cache_miss", CaptureTraceId(), resourcePage).ConfigureAwait(false))
                     break;
             }
 
@@ -1723,7 +1717,12 @@ public class MirageController : BaseOnlineController<ModuleConf>
             {
                 fallbackRetriedWithHeaders = true;
                 Diag("cache-fallback", $"retry; resource={resourceId}; trigger=headers_became_available");
-                if (await TryDownloadResource(resource, "headers_became_available", CaptureTraceId(), resourcePage, ct).ConfigureAwait(false))
+                if (!await WaitFallbackSlotAsync(resourceId, CaptureTraceId(), ct).ConfigureAwait(false))
+                {
+                    Diag("cache-wait", $"resource={resourceId}; result=client_aborted; elapsed_ms={sw.ElapsedMilliseconds}");
+                    return null;
+                }
+                if (await TryDownloadResource(resource, "headers_became_available", CaptureTraceId(), resourcePage).ConfigureAwait(false))
                     break;
             }
 
