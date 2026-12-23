@@ -1471,9 +1471,6 @@ public class MirageController : BaseOnlineController<ModuleConf>
         if (System.IO.File.Exists(resource.CachePath))
             return true;
 
-        // Сначала дедуплицируем ресурс, и только единственная общая задача занимает глобальный слот.
-        // Все пути fallback проходят через этот участок; повторные вызовы того же resource.Id
-        // присоединяются к задаче и не расходуют дополнительные интервалы.
         var attempt = resourceFallbackTasks.GetOrAdd(
             resource.Id,
             _ => new Lazy<Task<bool>>(
